@@ -480,6 +480,9 @@ func (f *Fetcher) fetchDirectFirstWithHeaders(ctx context.Context, url string, e
 	if directErr != nil {
 		return nil, directErr
 	}
+	if interstitialErr := interstitialError(url, status, body, hdrs.Get("content-type")); interstitialErr != nil {
+		return nil, interstitialErr
+	}
 	return nil, &HttpStatusError{StatusCode: status}
 }
 
@@ -495,47 +498,71 @@ func (f *Fetcher) fetchProxyAndRecordWithHeaders(ctx context.Context, url string
 	return body, err
 }
 
+// fallbackTier is one configured renderer in the fallback chain.
+type fallbackTier struct {
+	enabled bool
+	timeout time.Duration
+	// fetch returns the page body, its media type and HTTP status.
+	fetch func(ctx context.Context) (body []byte, contentType string, status int, err error)
+}
+
 // tryFallbacks runs the fallback chain when the primary fetch fails.
 // Order: ox-browser → go-browser /render → legacy Byparr.
 // Each fallback gets the shorter of its own timeout or the parent context deadline.
+// A tier that returns a recognized anti-bot interstitial counts as failed and
+// advances the chain; if no tier yields a real page, the interstitial error wins.
 func (f *Fetcher) tryFallbacks(ctx context.Context, url string, body []byte, err error) ([]byte, error) {
 	// A destination-guard refusal is about the URL, not the tier: handing the
 	// same URL to a forwarder would dial it from a service that has no say here.
 	if isRefusal(err) {
 		return body, terminalIfBlocked(err)
 	}
-
-	if err != nil && f.oxBrowserURL != "" {
-		obCtx, obCancel := childTimeout(ctx, oxBrowserTimeout+5*time.Second)
-		defer obCancel()
-		if fallback, obErr := f.fetchViaOxBrowser(obCtx, url); obErr == nil {
-			return fallback, nil
-		}
+	if err == nil {
+		return body, nil
 	}
 
-	if err != nil && f.goBrowserURL != "" {
-		if ctx.Err() != nil {
-			return body, err
+	tiers := []fallbackTier{
+		{f.oxBrowserURL != "", oxBrowserTimeout + 5*time.Second, func(c context.Context) ([]byte, string, int, error) {
+			page, e := f.fetchViaOxBrowserPage(c, url)
+			return page.body, page.contentType, page.status, e
+		}},
+		{f.goBrowserURL != "", goBrowserTimeout, func(c context.Context) ([]byte, string, int, error) {
+			b, e := f.fetchViaGoBrowser(c, url)
+			return b, htmlMediaType, http.StatusOK, e
+		}},
+		{f.byparrURL != "", byparrTimeout, func(c context.Context) ([]byte, string, int, error) {
+			b, e := f.fetchViaByparr(c, url)
+			return b, htmlMediaType, http.StatusOK, e
+		}},
+	}
+	for i, t := range tiers {
+		if !t.enabled || (i > 0 && ctx.Err() != nil) {
+			continue
 		}
-		gbCtx, gbCancel := childTimeout(ctx, goBrowserTimeout)
-		defer gbCancel()
-		if fallback, gbErr := f.fetchViaGoBrowser(gbCtx, url); gbErr == nil {
-			return fallback, nil
+		page, tierErr := runFallbackTier(ctx, url, t)
+		if tierErr == nil {
+			return page, nil
+		}
+		if errors.Is(tierErr, ErrInterstitial) {
+			body, err = nil, tierErr
 		}
 	}
-
-	if err != nil && f.byparrURL != "" {
-		if ctx.Err() != nil {
-			return body, err
-		}
-		fbCtx, fbCancel := childTimeout(ctx, byparrTimeout)
-		defer fbCancel()
-		if fallback, fbErr := f.fetchViaByparr(fbCtx, url); fbErr == nil {
-			return fallback, nil
-		}
-	}
-
 	return body, err
+}
+
+// runFallbackTier fetches one tier and classifies its response, so a challenge
+// page returned as success is a failure of that tier.
+func runFallbackTier(ctx context.Context, url string, t fallbackTier) ([]byte, error) {
+	tctx, cancel := childTimeout(ctx, t.timeout)
+	defer cancel()
+	page, contentType, status, err := t.fetch(tctx)
+	if err != nil {
+		return nil, err
+	}
+	if iErr := interstitialError(url, status, page, contentType); iErr != nil {
+		return nil, iErr
+	}
+	return page, nil
 }
 
 // childTimeout returns a context with the shorter of maxDur or the parent's remaining deadline.
@@ -601,8 +628,9 @@ func (f *Fetcher) fetchViaProxy(ctx context.Context, fetchURL string, extra map[
 		return f.fetchViaPoolFallback(ctx, fetchURL, headers)
 	}
 
+	var respHdrs map[string]string
 	body, err := RetryDo(ctx, f.retryConfig, func() ([]byte, error) {
-		data, _, status, err := f.proxyClient.DoCtx(ctx, http.MethodGet, fetchURL, headers, nil)
+		data, hdrs, status, err := f.proxyClient.DoCtx(ctx, http.MethodGet, fetchURL, headers, nil)
 		if err != nil {
 			if isDeadProxyDial(err) {
 				return nil, &poolDryError{cause: err}
@@ -612,8 +640,14 @@ func (f *Fetcher) fetchViaProxy(ctx context.Context, fetchURL string, extra map[
 		if status != http.StatusOK {
 			return nil, &stealth.HttpStatusError{StatusCode: status}
 		}
+		respHdrs = hdrs
 		return data, nil
 	})
+	if err == nil {
+		if interstitialErr := interstitialError(fetchURL, http.StatusOK, body, headerValue(respHdrs, "content-type")); interstitialErr != nil {
+			body, err = nil, interstitialErr
+		}
+	}
 	// The pool ran dry for THIS request: its dial went to the dead emptyPoolProxy.
 	// Attribution is per call, from the error. A healthy proxied request that
 	// failed for its own reason must not be re-sent direct, which would put the
@@ -638,16 +672,23 @@ func (f *Fetcher) fetchViaPoolFallback(ctx context.Context, fetchURL string, hea
 	if last := f.lastPoolWarn.Load(); now-last >= int64(poolWarnInterval) && f.lastPoolWarn.CompareAndSwap(last, now) {
 		slog.Warn("fetch: proxy pool had no proxy, fetching on the guarded direct client")
 	}
+	var respHdrs map[string]string
 	body, err := RetryDo(ctx, f.retryConfig, func() ([]byte, error) {
-		data, _, status, derr := f.poolFallback.DoCtx(ctx, http.MethodGet, fetchURL, headers, nil)
+		data, hdrs, status, derr := f.poolFallback.DoCtx(ctx, http.MethodGet, fetchURL, headers, nil)
 		if derr != nil {
 			return nil, terminalIfBlocked(derr)
 		}
 		if status != http.StatusOK {
 			return nil, &stealth.HttpStatusError{StatusCode: status}
 		}
+		respHdrs = hdrs
 		return data, nil
 	})
+	if err == nil {
+		if interstitialErr := interstitialError(fetchURL, http.StatusOK, body, headerValue(respHdrs, "content-type")); interstitialErr != nil {
+			body, err = nil, interstitialErr
+		}
+	}
 	if err != nil {
 		f.metrics.incTier("direct_fallback", "err")
 	} else {
@@ -687,7 +728,14 @@ func (f *Fetcher) fetchViaHTTP(ctx context.Context, fetchURL string, extra map[s
 		return nil, &stealth.HttpStatusError{StatusCode: resp.StatusCode}
 	}
 
-	return ReadResponseBody(resp)
+	body, err := ReadResponseBody(resp)
+	if err != nil {
+		return nil, err
+	}
+	if interstitialErr := interstitialError(fetchURL, resp.StatusCode, body, resp.Header.Get("Content-Type")); interstitialErr != nil {
+		return nil, interstitialErr
+	}
+	return body, nil
 }
 
 // fetchDirectRaw issues a single direct request via directClient (Chrome TLS, no proxy)

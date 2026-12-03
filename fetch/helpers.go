@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 
 	stealth "github.com/anatolykoptev/go-stealth"
 
@@ -34,6 +35,17 @@ func ChromeHeaders() map[string]string {
 // default Chrome profile, so it always matches the default TLS fingerprint.
 func RandomUserAgent() string {
 	return stealth.RandomChromeUserAgent()
+}
+
+// headerValue reads a header from the case-insensitive string maps returned
+// by stealth clients and forwarding services.
+func headerValue(hdrs map[string]string, key string) string {
+	for k, v := range hdrs {
+		if strings.EqualFold(k, key) {
+			return v
+		}
+	}
+	return ""
 }
 
 // RetryDo retries fn up to MaxRetries times with exponential backoff.

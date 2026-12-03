@@ -25,6 +25,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/anatolykoptev/go-kit/svcauth"
@@ -46,12 +47,19 @@ type oxFetchRequest struct {
 // Method (present on the deprecated /fetch-smart) is absent on /fetch and is
 // not logged.
 type oxFetchResponse struct {
-	Status    int    `json:"status"`
-	Body      string `json:"body"`
-	CFDetect  bool   `json:"cf_detected"`
-	CFType    string `json:"cf_type,omitempty"`
-	ElapsedMs int    `json:"elapsed_ms"`
-	Error     string `json:"error,omitempty"`
+	Status    int            `json:"status"`
+	Headers   map[string]any `json:"headers,omitempty"`
+	Body      string         `json:"body"`
+	CFDetect  bool           `json:"cf_detected"`
+	CFType    string         `json:"cf_type,omitempty"`
+	ElapsedMs int            `json:"elapsed_ms"`
+	Error     string         `json:"error,omitempty"`
+}
+
+type oxBrowserPage struct {
+	body        []byte
+	contentType string
+	status      int
 }
 
 // WithOxBrowser enables fallback to an ox-browser /fetch endpoint.
@@ -66,18 +74,23 @@ func WithOxBrowser(baseURL string) Option {
 }
 
 func (f *Fetcher) fetchViaOxBrowser(ctx context.Context, pageURL string) ([]byte, error) {
+	page, err := f.fetchViaOxBrowserPage(ctx, pageURL)
+	return page.body, err
+}
+
+func (f *Fetcher) fetchViaOxBrowserPage(ctx context.Context, pageURL string) (oxBrowserPage, error) {
 	body, err := json.Marshal(oxFetchRequest{
 		URL:     pageURL,
 		Timeout: int(oxBrowserTimeout.Seconds()),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("ox-browser marshal: %w", err)
+		return oxBrowserPage{}, fmt.Errorf("ox-browser marshal: %w", err)
 	}
 
 	endpoint := f.oxBrowserURL + "/fetch"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("ox-browser request: %w", err)
+		return oxBrowserPage{}, fmt.Errorf("ox-browser request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
@@ -87,18 +100,18 @@ func (f *Fetcher) fetchViaOxBrowser(ctx context.Context, pageURL string) ([]byte
 	// implicit transport; empty env → no header.
 	transport, err := svcauth.FromEnv(nil, f.oxBrowserURL)
 	if err != nil {
-		return nil, fmt.Errorf("ox-browser svcauth: %w", err)
+		return oxBrowserPage{}, fmt.Errorf("ox-browser svcauth: %w", err)
 	}
 	client := &http.Client{Timeout: oxBrowserTimeout + 5*time.Second, Transport: transport}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("ox-browser call: %w", err)
+		return oxBrowserPage{}, fmt.Errorf("ox-browser call: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("ox-browser read: %w", err)
+		return oxBrowserPage{}, fmt.Errorf("ox-browser read: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -109,21 +122,21 @@ func (f *Fetcher) fetchViaOxBrowser(ctx context.Context, pageURL string) ([]byte
 		// with a 502 + useful error must not read as a generic HTTP error.
 		var errResp oxFetchResponse
 		if jsonErr := json.Unmarshal(respBody, &errResp); jsonErr == nil && errResp.Error != "" {
-			return nil, fmt.Errorf("ox-browser HTTP %d: %s", resp.StatusCode, errResp.Error)
+			return oxBrowserPage{}, fmt.Errorf("ox-browser HTTP %d: %s", resp.StatusCode, errResp.Error)
 		}
-		return nil, fmt.Errorf("ox-browser HTTP %d: %s", resp.StatusCode, truncate(string(respBody)))
+		return oxBrowserPage{}, fmt.Errorf("ox-browser HTTP %d: %s", resp.StatusCode, truncate(string(respBody)))
 	}
 
 	var result oxFetchResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
-		return nil, fmt.Errorf("ox-browser parse: %w", err)
+		return oxBrowserPage{}, fmt.Errorf("ox-browser parse: %w", err)
 	}
 
 	if result.Error != "" {
-		return nil, fmt.Errorf("ox-browser error: %s", result.Error)
+		return oxBrowserPage{}, fmt.Errorf("ox-browser error: %s", result.Error)
 	}
 	if result.Body == "" {
-		return nil, errors.New("ox-browser: empty response")
+		return oxBrowserPage{}, errors.New("ox-browser: empty response")
 	}
 
 	slog.Debug("ox-browser fallback ok",
@@ -132,5 +145,35 @@ func (f *Fetcher) fetchViaOxBrowser(ctx context.Context, pageURL string) ([]byte
 		slog.String("cf_type", result.CFType),
 		slog.Int("elapsed_ms", result.ElapsedMs))
 
-	return []byte(result.Body), nil
+	return oxBrowserPage{
+		body:        []byte(result.Body),
+		contentType: oxHeaderValue(result.Headers, "content-type"),
+		status:      result.Status,
+	}, nil
+}
+
+// oxHeaderValue reads a response header from ox-browser's JSON header map.
+// The service has serialised headers both as single strings and as string
+// arrays, so accept either representation.
+func oxHeaderValue(hdrs map[string]any, key string) string {
+	for k, raw := range hdrs {
+		if !strings.EqualFold(k, key) {
+			continue
+		}
+		switch v := raw.(type) {
+		case string:
+			return v
+		case []string:
+			if len(v) > 0 {
+				return v[0]
+			}
+		case []any:
+			if len(v) > 0 {
+				if s, ok := v[0].(string); ok {
+					return s
+				}
+			}
+		}
+	}
+	return ""
 }
