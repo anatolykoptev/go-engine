@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	htmltomarkdown "github.com/JohannesKaufmann/html-to-markdown/v2"
+	"github.com/go-shiori/dom"
 	trafilatura "github.com/markusmobius/go-trafilatura"
 	"golang.org/x/net/html"
 )
@@ -13,7 +14,12 @@ import (
 // extractTrafilatura uses go-trafilatura with EnableFallback and FavorRecall.
 // Output format is determined by e.format.
 func (e *Extractor) extractTrafilatura(body []byte, pageURL *url.URL) (*Result, error) {
-	result, err := trafilatura.Extract(bytes.NewReader(body), trafilatura.Options{
+	doc, err := dom.Parse(bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	prepareDOM(doc)
+	result, err := trafilatura.ExtractDocument(doc, trafilatura.Options{
 		OriginalURL:     pageURL,
 		EnableFallback:  true,
 		Focus:           trafilatura.FavorRecall,

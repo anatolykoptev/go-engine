@@ -1,0 +1,195 @@
+package extract
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+
+	"golang.org/x/net/html"
+)
+
+func extractHTML(t *testing.T, page string) string {
+	t.Helper()
+	res, err := New(WithFormat(FormatMarkdown)).Extract(context.Background(), []byte(page), nil)
+	if err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	return res.Content
+}
+
+const prose = `<p>This article explains how the system behaves under load and why the defaults were chosen, with enough running text for the extractor to treat the page body as main content rather than boilerplate.</p>`
+
+func wrap(body string) string {
+	return `<!DOCTYPE html><html><head><title>t</title></head><body><main><h1>Title</h1>` + prose + body + prose + `</main></body></html>`
+}
+
+// Trimmed copy of https://en.wikipedia.org/wiki/Valkey: the infobox plus the
+// paragraph with the fork sentence (issue #425).
+func TestExtract_WikipediaInfoboxAndCitations(t *testing.T) {
+	body, err := os.ReadFile("testdata/valkey_infobox.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := extractHTML(t, string(body))
+	for _, want := range []string{
+		"Developer: Linux Foundation",
+		"Original author: Salvatore Sanfilippo",
+		"License: BSD license",
+		"under the new name Valkey, retaining the BSD license.",
+		"Release: March 28, 2024\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "DeveloperLinux") {
+		t.Errorf("cells still glued:\n%s", got)
+	}
+	// Hidden and print-only parts of the release cell must not surface.
+	for _, hidden := range []string{"years ago", "2024-03-28"} {
+		if strings.Contains(got, hidden) {
+			t.Errorf("hidden cell content %q surfaced:\n%s", hidden, got)
+		}
+	}
+	for _, marker := range []string{"[4]", "[3]", "[28]"} {
+		if strings.Contains(got, marker) {
+			t.Errorf("citation marker %s remains:\n%s", marker, got)
+		}
+	}
+}
+
+func TestExtract_CitationRefsByStructure(t *testing.T) {
+	cases := []struct{ name, html, want, wantNot string }{
+		{"sup.reference", `<p>Valkey is fast.<sup class="reference"><a href="#n1">[1]</a></sup> It is free.</p>`, "Valkey is fast. It is free.", "[1]"},
+		{"aria doc-noteref", `<p>Valkey is fast.<a role="doc-noteref" href="#fn1">2</a> It is free.</p>`, "Valkey is fast. It is free.", "fast.2"},
+		{"cite_note anchor in bare sup", `<p>Valkey is fast.<sup><a href="#cite_note-3">[3]</a></sup> It is free.</p>`, "Valkey is fast. It is free.", "[3]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := extractHTML(t, wrap(tc.html))
+			if !strings.Contains(got, tc.want) || strings.Contains(got, tc.wantNot) {
+				t.Errorf("want %q without %q in:\n%s", tc.want, tc.wantNot, got)
+			}
+		})
+	}
+}
+
+// Text that merely looks like a marker is data, not a citation.
+func TestExtract_BracketTextUntouched(t *testing.T) {
+	got := extractHTML(t, wrap(`<p>Read the first item with arr[0] and then x[1], see the
+<a href="https://example.test/api?field[1]=name">API</a> or the year [2019] UKSC 1.</p>`))
+	// The markdown converter may backslash-escape brackets; compare without them.
+	flat := strings.ReplaceAll(got, `\`, "")
+	for _, want := range []string{"arr[0]", "x[1]", "[2019] UKSC 1"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("lost %q in:\n%s", want, got)
+		}
+	}
+}
+
+// The pre-pass itself must leave bracketed text and link destinations alone
+// (trafilatura later drops hrefs, so the DOM is where this is observable).
+func TestPrepareDOM_LeavesBracketsAndHrefs(t *testing.T) {
+	src := `<html><body><p>use arr[0] and <a href="https://example.test/api?field[1]=name">API [2]</a></p></body></html>`
+	doc := parseForTest(t, src)
+	prepareDOM(doc)
+	var buf strings.Builder
+	if err := html.Render(&buf, doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"arr[0]", `href="https://example.test/api?field[1]=name"`, "API [2]"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("pre-pass altered %q:\n%s", want, buf.String())
+		}
+	}
+}
+
+// A data table (blank top-left header, row headers, a named value column)
+// is not key/value: flattening it would detach the values from their heading.
+func TestExtract_DataTableNotFlattened(t *testing.T) {
+	got := extractHTML(t, wrap(`<table>
+<tr><th></th><th scope="col">Latency (ms)</th></tr>
+<tr><th scope="row">GET</th><td>12</td></tr>
+<tr><th scope="row">POST</th><td>24</td></tr></table>`))
+	for _, bad := range []string{"GET: 12", "POST: 24"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("data table was flattened (%q):\n%s", bad, got)
+		}
+	}
+}
+
+// The same scope=row shape with a <caption> carrying the units must keep
+// the table: "GET: 12" alone would drop "Latency (ms)".
+func TestExtract_CaptionedRowHeaderTableNotFlattened(t *testing.T) {
+	got := extractHTML(t, wrap(`<table><caption>Latency (ms)</caption>
+<tr><th scope="row">GET</th><td>12</td></tr>
+<tr><th scope="row">POST</th><td>24</td></tr></table>`))
+	for _, bad := range []string{"GET: 12", "POST: 24"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("captioned table was flattened (%q):\n%s", bad, got)
+		}
+	}
+	if !strings.Contains(got, "Latency (ms)") {
+		t.Errorf("caption lost:\n%s", got)
+	}
+}
+
+func TestKeyValueLines_Caption(t *testing.T) {
+	tbl := findFirst(parseForTest(t, `<table class="infobox"><caption>Valkey</caption><tr><th>A</th><td>1</td></tr><tr><th>B</th><td>2</td></tr></table>`), "table")
+	lines, ok := keyValueLines(tbl)
+	if !ok || len(lines) != 3 || lines[0] != "Valkey" || lines[1] != "A: 1" {
+		t.Errorf("caption must be the first line: ok=%v lines=%q", ok, lines)
+	}
+}
+
+func TestKeyValueEvidence(t *testing.T) {
+	cases := []struct {
+		name, table string
+		want        bool
+	}{
+		{"infobox class", `<table class="infobox"><tr><th>A</th><td>1</td></tr><tr><th>B</th><td>2</td></tr></table>`, true},
+		{"th scope=row rows", `<table><tr><th scope="row">A</th><td>1</td></tr><tr><th scope="row">B</th><td>2</td></tr></table>`, true},
+		{"plain th/td without evidence", `<table><tr><th>A</th><td>1</td></tr><tr><th>B</th><td>2</td></tr></table>`, false},
+		{"scope=row plus a header row", `<table><tr><th></th><th>H</th></tr><tr><th scope="row">A</th><td>1</td></tr><tr><th scope="row">B</th><td>2</td></tr></table>`, false},
+		{"infobox lone cell spanning the row", `<table class="infobox"><tr><td colspan="2">Title</td></tr><tr><th>A</th><td>1</td></tr><tr><th>B</th><td>2</td></tr></table>`, true},
+		{"infobox lone cell without colspan", `<table class="infobox"><tr><td>Title</td></tr><tr><th>A</th><td>1</td></tr><tr><th>B</th><td>2</td></tr></table>`, false},
+		{"scope=row with caption", `<table><caption>Units</caption><tr><th scope="row">A</th><td>1</td></tr><tr><th scope="row">B</th><td>2</td></tr></table>`, false},
+		{"scope=row with thead", `<table><thead><tr><td colspan="2">H</td></tr></thead><tr><th scope="row">A</th><td>1</td></tr><tr><th scope="row">B</th><td>2</td></tr></table>`, false},
+		{"hidden row ignored", `<table class="infobox"><tr style="display: none"><td>x</td><td>y</td></tr><tr><th>A</th><td>1</td></tr><tr><th>B</th><td>2</td></tr></table>`, true},
+		{"single pair", `<table class="infobox"><tr><th>A</th><td>1</td></tr></table>`, false},
+		{"nested table", `<table class="infobox"><tr><th>A</th><td><table><tr><td>x</td></tr></table></td></tr><tr><th>B</th><td>2</td></tr></table>`, false},
+		{"infobox with odd row", `<table class="infobox"><tr><th>A</th><td>1</td></tr><tr><td>x</td><td>y</td></tr><tr><th>B</th><td>2</td></tr></table>`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := parseForTest(t, tc.table)
+			tbl := findFirst(doc, "table")
+			_, ok := keyValueLines(tbl)
+			if ok != tc.want {
+				t.Errorf("keyValueLines ok=%v want %v", ok, tc.want)
+			}
+		})
+	}
+}
+
+func parseForTest(t *testing.T, s string) *html.Node {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func findFirst(n *html.Node, tag string) *html.Node {
+	if n.Type == html.ElementNode && n.Data == tag {
+		return n
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if r := findFirst(c, tag); r != nil {
+			return r
+		}
+	}
+	return nil
+}
