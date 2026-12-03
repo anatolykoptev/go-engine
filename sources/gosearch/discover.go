@@ -77,9 +77,8 @@ func (c *Client) Discover(ctx context.Context, query string, opts DiscoverOpts) 
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	if resp.StatusCode != http.StatusOK {
-		c.ok.Store(false)
-		return nil, fmt.Errorf("discover: go-search returned status %d", resp.StatusCode)
+	if err := c.checkStatus(resp.StatusCode, "discover: go-search"); err != nil {
+		return nil, err
 	}
 
 	jsonData, err := extractSSEData(resp.Body)

@@ -28,7 +28,14 @@ type Client struct {
 	http    *http.Client
 	token   string // bearer consumer key; empty = no Authorization header
 	ok      atomic.Bool
+	authLog atomic.Bool // set once the first 401/403 has been logged
 }
+
+// ErrUnauthorized is returned (wrapped) when go-search answers 401/403, i.e. the
+// consumer key is missing, wrong or not scoped for the tool. It does not mark the
+// client unavailable: one bad key must not silently disable go-search for the
+// whole process, and the caller can errors.Is it to tell it from an outage.
+var ErrUnauthorized = errors.New("go-search: unauthorized")
 
 // Option configures a Client.
 type Option func(*Client)
@@ -37,7 +44,7 @@ type Option func(*Client)
 // call (go-search consumer key, required once go-search enforces MCP auth).
 // An empty token sends no header. The token is never logged or put in errors.
 func WithToken(token string) Option {
-	return func(c *Client) { c.token = token }
+	return func(c *Client) { c.token = strings.TrimSpace(token) }
 }
 
 // Result is a single search result from go-search.
@@ -74,6 +81,24 @@ func (c *Client) setMCPHeaders(req *http.Request) {
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+}
+
+// checkStatus maps a non-200 /mcp status to an error. 401/403 become
+// ErrUnauthorized (logged once, availability untouched); anything else marks the
+// client unavailable like a transport failure.
+func (c *Client) checkStatus(status int, who string) error {
+	switch {
+	case status == http.StatusOK:
+		return nil
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		if c.authLog.CompareAndSwap(false, true) {
+			slog.Warn("go-search rejected the consumer key", slog.Int("status", status))
+		}
+		return fmt.Errorf("%s returned status %d: %w", who, status, ErrUnauthorized)
+	default:
+		c.ok.Store(false)
+		return fmt.Errorf("%s returned status %d", who, status)
 	}
 }
 
@@ -174,9 +199,8 @@ func (c *Client) SearchWithOpts(ctx context.Context, query, timeRange string, op
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	if resp.StatusCode != http.StatusOK {
-		c.ok.Store(false)
-		return nil, fmt.Errorf("go-search returned status %d", resp.StatusCode)
+	if err := c.checkStatus(resp.StatusCode, "go-search"); err != nil {
+		return nil, err
 	}
 
 	jsonData, err := extractSSEData(resp.Body)

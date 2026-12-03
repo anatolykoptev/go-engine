@@ -3,6 +3,7 @@ package gosearch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -108,5 +109,57 @@ func TestClient_BearerToken(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A 401/403 is a bad consumer key, not an outage: the client stays Available,
+// the error is errors.Is ErrUnauthorized, and a 500 still latches unavailable.
+func TestClient_Unauthorized_DoesNotLatchUnavailable(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/health" {
+				return
+			}
+			w.WriteHeader(status)
+		}))
+		c := NewClient(srv.URL, nil, WithToken("bad"))
+		if !c.CheckHealth(context.Background()) {
+			t.Fatal("health should pass")
+		}
+		for name, call := range map[string]func() error{
+			"search":   func() error { _, err := c.Search(context.Background(), "q", ""); return err },
+			"discover": func() error { _, err := c.Discover(context.Background(), "q", DiscoverOpts{}); return err },
+		} {
+			if err := call(); !errors.Is(err, ErrUnauthorized) {
+				t.Errorf("%s %d: err = %v, want ErrUnauthorized", name, status, err)
+			}
+			if !c.Available() {
+				t.Errorf("%s %d: client latched unavailable", name, status)
+			}
+		}
+		srv.Close()
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	defer srv.Close()
+	c := NewClient(srv.URL, nil)
+	c.ok.Store(true)
+	_, err := c.Search(context.Background(), "q", "")
+	if err == nil || errors.Is(err, ErrUnauthorized) || c.Available() {
+		t.Errorf("500: err=%v available=%v, want plain error and unavailable", err, c.Available())
+	}
+}
+
+func TestWithToken_TrimsWhitespace(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, rawSearchFixtureSSE(nil))
+	}))
+	defer srv.Close()
+	_, _ = NewClient(srv.URL, nil, WithToken(" k-1\n")).Search(context.Background(), "q", "")
+	if got != "Bearer k-1" {
+		t.Errorf("Authorization = %q, want %q", got, "Bearer k-1")
 	}
 }
