@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.56.5](https://github.com/anatolykoptev/go-engine/compare/v1.56.4...v1.56.5) (2026-12-03)
+
+
+### Fixed
+
+* **extract:** infobox rows as Key: Value lines and citation refs removed, by DOM structure ([#121](https://github.com/anatolykoptev/go-engine/issues/121)) ([33a0339](https://github.com/anatolykoptev/go-engine/commit/33a0339ba81a983287aa3492974bab9f1f34c327))
+
 ## [1.56.4](https://github.com/anatolykoptev/go-engine/compare/v1.56.3...v1.56.4) (2026-11-15)
 
 
