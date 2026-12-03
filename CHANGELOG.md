@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.57.1](https://github.com/anatolykoptev/go-engine/compare/v1.57.0...v1.57.1) (2026-12-03)
+
+
+### Fixed
+
+* **fetch:** reject Reddit anti-bot interstitials ([#126](https://github.com/anatolykoptev/go-engine/issues/126)) ([4eee051](https://github.com/anatolykoptev/go-engine/commit/4eee051999b115ca0aa88ad80975c3aef728b886))
+
 ## [1.57.0](https://github.com/anatolykoptev/go-engine/compare/v1.56.5...v1.57.0) (2026-12-03)
 
 
