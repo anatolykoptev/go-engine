@@ -1,5 +1,6 @@
 // Package gosearch provides an MCP client for go-search's MCP tools (raw_web_search, research).
 // Communicates via MCP Streamable HTTP (JSON-RPC over SSE).
+//
 //nolint:goconst
 package gosearch
 
@@ -25,7 +26,18 @@ const (
 type Client struct {
 	baseURL string
 	http    *http.Client
+	token   string // bearer consumer key; empty = no Authorization header
 	ok      atomic.Bool
+}
+
+// Option configures a Client.
+type Option func(*Client)
+
+// WithToken makes the client send "Authorization: Bearer <token>" on every MCP
+// call (go-search consumer key, required once go-search enforces MCP auth).
+// An empty token sends no header. The token is never logged or put in errors.
+func WithToken(token string) Option {
+	return func(c *Client) { c.token = token }
 }
 
 // Result is a single search result from go-search.
@@ -38,10 +50,13 @@ type Result struct {
 
 // NewClient creates a new go-search MCP client.
 // If baseURL is empty, the client is disabled (Available returns false).
-func NewClient(baseURL string, httpClient *http.Client) *Client {
+func NewClient(baseURL string, httpClient *http.Client, opts ...Option) *Client {
 	c := &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		http:    httpClient,
+	}
+	for _, o := range opts {
+		o(c)
 	}
 	if baseURL == "" {
 		return c
@@ -50,6 +65,16 @@ func NewClient(baseURL string, httpClient *http.Client) *Client {
 		c.http = &http.Client{Timeout: 30 * time.Second} //nolint:mnd
 	}
 	return c
+}
+
+// setMCPHeaders sets the JSON-RPC content negotiation headers and, when a token
+// is configured, the bearer credential. Shared by every /mcp call.
+func (c *Client) setMCPHeaders(req *http.Request) {
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 }
 
 // Available reports whether go-search was reachable at last health check.
@@ -140,8 +165,7 @@ func (c *Client) SearchWithOpts(ctx context.Context, query, timeRange string, op
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
+	c.setMCPHeaders(req)
 
 	resp, err := c.http.Do(req) //nolint:gosec // baseURL is server config, not user input
 	if err != nil {
