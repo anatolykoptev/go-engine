@@ -88,10 +88,10 @@ func (c *Client) setMCPHeaders(req *http.Request) {
 // ErrUnauthorized (logged once, availability untouched); anything else marks the
 // client unavailable like a transport failure.
 func (c *Client) checkStatus(status int, who string) error {
-	switch {
-	case status == http.StatusOK:
+	switch status {
+	case http.StatusOK:
 		return nil
-	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+	case http.StatusUnauthorized, http.StatusForbidden:
 		if c.authLog.CompareAndSwap(false, true) {
 			slog.Warn("go-search rejected the consumer key", slog.Int("status", status))
 		}
