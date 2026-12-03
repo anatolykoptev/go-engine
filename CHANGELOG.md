@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.57.0](https://github.com/anatolykoptev/go-engine/compare/v1.56.5...v1.57.0) (2026-12-03)
+
+
+### Added
+
+* **gosearch:** optional bearer token for go-search MCP calls ([#124](https://github.com/anatolykoptev/go-engine/issues/124)) ([d90c111](https://github.com/anatolykoptev/go-engine/commit/d90c111b8a8c543637d99ad990de71d78c16daf1))
+
 ## [1.56.5](https://github.com/anatolykoptev/go-engine/compare/v1.56.4...v1.56.5) (2026-12-03)
 
 
