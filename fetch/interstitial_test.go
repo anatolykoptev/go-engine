@@ -2,10 +2,12 @@ package fetch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -158,5 +160,144 @@ func TestFetchBody_LongPageTitledProveYourHumanityAccepted(t *testing.T) {
 	}
 	if string(body) != article {
 		t.Fatalf("body len = %d, want original article len %d", len(body), len(article))
+	}
+}
+
+func TestFetchBody_PrimaryInterstitialFallsBackToRenderer(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(redditProveHumanityHTML()))
+	}))
+	t.Cleanup(primary.Close)
+
+	realPage := "<html><body>real reddit thread content" + strings.Repeat(" ", 600) + "</body></html>"
+	oxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(oxFetchResponse{Status: http.StatusOK, Body: realPage})
+	}))
+	t.Cleanup(oxSrv.Close)
+
+	f := New(
+		withFixtureNetwork(t, primary),
+		WithTimeout(2*time.Second),
+		noRetry(),
+		WithOxBrowser(oxSrv.URL),
+	)
+	body, err := f.FetchBody(context.Background(), fixtureURL(primary)+"/r/test/comments/abc123/thread")
+	if err != nil {
+		t.Fatalf("FetchBody: %v", err)
+	}
+	if string(body) != realPage {
+		t.Fatalf("body len = %d, want fallback real page len %d", len(body), len(realPage))
+	}
+}
+
+func TestFetchBody_RendererInterstitialAdvancesFallbackChain(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(redditProveHumanityHTML()))
+	}))
+	t.Cleanup(primary.Close)
+
+	oxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(oxFetchResponse{Status: http.StatusOK, Body: redditProveHumanityHTML()})
+	}))
+	t.Cleanup(oxSrv.Close)
+
+	realPage := "<html><body>rendered real page" + strings.Repeat(" ", 600) + "</body></html>"
+	gbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(goBrowserRenderResponse{HTML: realPage, Title: "real page"})
+	}))
+	t.Cleanup(gbSrv.Close)
+
+	f := New(
+		withFixtureNetwork(t, primary),
+		WithTimeout(2*time.Second),
+		noRetry(),
+		WithOxBrowser(oxSrv.URL),
+		WithGoBrowserFallback(gbSrv.URL),
+	)
+	body, err := f.FetchBody(context.Background(), fixtureURL(primary)+"/r/test/comments/abc123/thread")
+	if err != nil {
+		t.Fatalf("FetchBody: %v", err)
+	}
+	if string(body) != realPage {
+		t.Fatalf("body len = %d, want go-browser real page len %d", len(body), len(realPage))
+	}
+}
+
+func TestFetchBody_AllTierInterstitialsReturnErrInterstitial(t *testing.T) {
+	challenge := redditProveHumanityHTML()
+	var oxCalls, goBrowserCalls, byparrCalls atomic.Int32
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(challenge))
+	}))
+	t.Cleanup(primary.Close)
+
+	oxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		oxCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(oxFetchResponse{Status: http.StatusOK, Body: challenge})
+	}))
+	t.Cleanup(oxSrv.Close)
+
+	gbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		goBrowserCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(goBrowserRenderResponse{HTML: challenge, Title: "Prove your humanity"})
+	}))
+	t.Cleanup(gbSrv.Close)
+
+	byparrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		byparrCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(byparrResponse{
+			Status:   "ok",
+			Solution: &byparrSolution{Status: http.StatusOK, Response: challenge},
+		})
+	}))
+	t.Cleanup(byparrSrv.Close)
+
+	f := New(
+		withFixtureNetwork(t, primary),
+		WithTimeout(2*time.Second),
+		noRetry(),
+		WithOxBrowser(oxSrv.URL),
+		WithGoBrowserFallback(gbSrv.URL),
+		WithByparrFallback(byparrSrv.URL),
+	)
+	u := fixtureURL(primary) + "/r/test/comments/abc123/thread"
+	body, err := f.FetchBody(context.Background(), u)
+	if err == nil {
+		t.Fatalf("FetchBody succeeded with body len %d, want anti-bot interstitial error", len(body))
+	}
+	if !errors.Is(err, ErrInterstitial) {
+		t.Fatalf("error = %v, want errors.Is ErrInterstitial", err)
+	}
+	for name, calls := range map[string]*atomic.Int32{"ox-browser": &oxCalls, "go-browser": &goBrowserCalls, "byparr": &byparrCalls} {
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("%s calls = %d, want 1", name, got)
+		}
+	}
+}
+
+func TestFetchBody_TextPlainHTMLLookingBodyReturnedUnchanged(t *testing.T) {
+	raw := redditProveHumanityHTML()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(raw))
+	}))
+	t.Cleanup(srv.Close)
+
+	f := New(withFixtureNetwork(t, srv), WithTimeout(2*time.Second), noRetry())
+	body, err := f.FetchBody(context.Background(), fixtureURL(srv)+"/raw/file.html")
+	if err != nil {
+		t.Fatalf("FetchBody: %v", err)
+	}
+	if string(body) != raw {
+		t.Fatalf("body len = %d, want unchanged text/plain body len %d", len(body), len(raw))
 	}
 }

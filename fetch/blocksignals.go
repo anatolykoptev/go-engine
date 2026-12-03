@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"strings"
 	"unicode"
@@ -38,15 +39,15 @@ var interstitialHeadings = map[string]struct{}{
 	normalizeInterstitialText("You've been blocked by network security"): {},
 }
 
-func interstitialError(rawURL string, status int, body []byte) error {
-	if !isInterstitialHTML(body) {
+func interstitialError(rawURL string, status int, body []byte, contentType string) error {
+	if !isInterstitialHTML(body, contentType) {
 		return nil
 	}
 	return fmt.Errorf("%w (HTTP %d): %s", ErrInterstitial, status, rawURL)
 }
 
-func isInterstitialHTML(body []byte) bool {
-	if len(body) == 0 || len(body) > interstitialMaxBodyBytes {
+func isInterstitialHTML(body []byte, contentType string) bool {
+	if len(body) == 0 || len(body) > interstitialMaxBodyBytes || !isHTMLResponse(contentType, body) {
 		return false
 	}
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
@@ -91,6 +92,29 @@ func normalizeInterstitialText(s string) string {
 		}
 	}
 	return b.String()
+}
+
+const htmlMediaType = "text/html"
+
+// isHTMLResponse reports whether the interstitial heuristic may parse this
+// body as HTML. Explicit non-HTML media types are authoritative; when the
+// response has no content type, use the standard library's content sniffer so
+// HTML-looking bodies remain covered.
+func isHTMLResponse(contentType string, body []byte) bool {
+	contentType = strings.TrimSpace(contentType)
+	if contentType == "" {
+		return strings.HasPrefix(http.DetectContentType(body), "text/html")
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(mediaType) {
+	case htmlMediaType, "application/xhtml+xml":
+		return true
+	default:
+		return false
+	}
 }
 
 // label returns the prometheus label value for the block signal.
@@ -160,7 +184,7 @@ func classifyBlock(status int, hdrs http.Header, body []byte, err error) blockSi
 		return sigHard
 	}
 
-	if isInterstitialHTML(body) {
+	if isInterstitialHTML(body, hdrs.Get("content-type")) {
 		return sigHard
 	}
 
