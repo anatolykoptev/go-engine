@@ -1,0 +1,242 @@
+package extract
+
+import (
+	"strings"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+// prepareDOM rewrites a parsed page before trafilatura sees it, using
+// structural evidence only (element names, classes, ARIA roles). Text
+// patterns are never matched: once the page is serialized to markdown the
+// provenance is gone, and "[4]" in prose is indistinguishable from arr[4].
+//
+//   - Citation references (<sup class="reference">, role="doc-noteref",
+//     <a href="#cite_note-...">) are removed, so a sentence reads as on the
+//     rendered page.
+//   - Key/value tables (an infobox, or a table whose every row is a
+//     th[scope=row] plus one td) become one <p>Key: Value</p> per row.
+//     Trafilatura otherwise flattens their cells into one separator-less run
+//     ("DeveloperLinux Foundation"). Any other table is left untouched.
+func prepareDOM(doc *html.Node) {
+	removeCitationRefs(doc)
+	rewriteKeyValueTables(doc)
+}
+
+func removeCitationRefs(doc *html.Node) {
+	var doomed []*html.Node
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Type != html.ElementNode {
+				continue
+			}
+			if target := citationRef(c); target != nil {
+				doomed = append(doomed, target)
+				continue
+			}
+			walk(c)
+		}
+	}
+	walk(doc)
+	for _, n := range doomed {
+		if n.Parent != nil {
+			n.Parent.RemoveChild(n)
+		}
+	}
+}
+
+// citationRef returns the node to remove when el is a citation reference,
+// else nil. A cite anchor takes its wrapping <sup> along when the anchor is
+// all the <sup> holds.
+func citationRef(el *html.Node) *html.Node {
+	switch {
+	case el.DataAtom == atom.Sup && hasClass(el, "reference"),
+		attr(el, "role") == "doc-noteref":
+		return el
+	case el.DataAtom == atom.A && strings.HasPrefix(attr(el, "href"), "#cite_note"):
+		if p := el.Parent; p != nil && p.DataAtom == atom.Sup && nodeText(p) == nodeText(el) {
+			return p
+		}
+		return el
+	}
+	return nil
+}
+
+func rewriteKeyValueTables(doc *html.Node) {
+	var tables []*html.Node
+	var find func(*html.Node)
+	find = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Type != html.ElementNode {
+				continue
+			}
+			if c.DataAtom == atom.Table {
+				tables = append(tables, c)
+			}
+			find(c)
+		}
+	}
+	find(doc)
+
+	for _, t := range tables {
+		if t.Parent == nil {
+			continue // inside a table already rewritten
+		}
+		lines, ok := keyValueLines(t)
+		if !ok {
+			continue
+		}
+		div := &html.Node{Type: html.ElementNode, DataAtom: atom.Div, Data: "div"}
+		for _, l := range lines {
+			p := &html.Node{Type: html.ElementNode, DataAtom: atom.P, Data: "p"}
+			p.AppendChild(&html.Node{Type: html.TextNode, Data: l})
+			div.AppendChild(p)
+		}
+		t.Parent.InsertBefore(div, t)
+		t.Parent.RemoveChild(t)
+	}
+}
+
+// keyValueLines returns the "Key: Value" lines of table t, or ok=false when
+// t lacks positive key/value evidence or has any row of another shape.
+func keyValueLines(t *html.Node) (lines []string, ok bool) {
+	if containsTable(t) {
+		return nil, false // nested table: the cell text is not a plain value
+	}
+	infobox := hasClass(t, "infobox") || hasClass(t, "infobox_v2")
+
+	pairs := 0
+	for _, tr := range tableRows(t) {
+		line, isPair, rowOK := keyValueRow(rowCells(tr), infobox)
+		if !rowOK {
+			return nil, false
+		}
+		if isPair {
+			pairs++
+		}
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if pairs < 2 || len(lines) == 0 {
+		return nil, false
+	}
+	return lines, true
+}
+
+// keyValueRow renders one row: a th+td pair (evidence: infobox table or
+// th[scope=row]) or, in an infobox, a lone full-width cell (title, logo,
+// section header). ok=false for any other shape.
+func keyValueRow(cells []*html.Node, infobox bool) (line string, isPair, ok bool) {
+	switch {
+	case len(cells) == 2 && cells[0].DataAtom == atom.Th && cells[1].DataAtom == atom.Td &&
+		(infobox || attr(cells[0], "scope") == "row"):
+		k, v := cellText(cells[0]), cellText(cells[1])
+		switch {
+		case k != "" && v != "":
+			return k + ": " + v, true, true
+		case v != "":
+			return v, true, true
+		}
+		return k, true, true
+	case infobox && len(cells) == 1:
+		return cellText(cells[0]), false, true
+	}
+	return "", false, false
+}
+
+// tableRows returns the <tr> of t itself (through thead/tbody/tfoot).
+func tableRows(t *html.Node) []*html.Node {
+	var rows []*html.Node
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			switch c.DataAtom {
+			case atom.Tr:
+				rows = append(rows, c)
+			case atom.Thead, atom.Tbody, atom.Tfoot:
+				walk(c)
+			}
+		}
+	}
+	walk(t)
+	return rows
+}
+
+func rowCells(tr *html.Node) []*html.Node {
+	var cells []*html.Node
+	for c := tr.FirstChild; c != nil; c = c.NextSibling {
+		if c.DataAtom == atom.Th || c.DataAtom == atom.Td {
+			cells = append(cells, c)
+		}
+	}
+	return cells
+}
+
+func containsTable(t *html.Node) bool {
+	for c := t.FirstChild; c != nil; c = c.NextSibling {
+		if c.DataAtom == atom.Table || containsTable(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// cellText is a cell's visible text on one line: <br> and list items become
+// ", ", whitespace (including NBSP) collapses, script/style are skipped.
+func cellText(n *html.Node) string {
+	var b strings.Builder
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			switch {
+			case c.Type == html.TextNode:
+				b.WriteString(c.Data)
+			case c.DataAtom == atom.Script || c.DataAtom == atom.Style:
+			case c.DataAtom == atom.Br || c.DataAtom == atom.Li:
+				b.WriteString(", ")
+				walk(c)
+			default:
+				walk(c)
+			}
+		}
+	}
+	walk(n)
+	s := strings.Join(strings.Fields(b.String()), " ")
+	return strings.Trim(strings.ReplaceAll(s, " ,", ","), ", ")
+}
+
+func nodeText(n *html.Node) string {
+	var b strings.Builder
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Type == html.TextNode {
+				b.WriteString(c.Data)
+			}
+			walk(c)
+		}
+	}
+	walk(n)
+	return strings.TrimSpace(b.String())
+}
+
+func attr(n *html.Node, key string) string {
+	for _, a := range n.Attr {
+		if a.Key == key {
+			return a.Val
+		}
+	}
+	return ""
+}
+
+func hasClass(n *html.Node, class string) bool {
+	for _, c := range strings.Fields(attr(n, "class")) {
+		if c == class {
+			return true
+		}
+	}
+	return false
+}
