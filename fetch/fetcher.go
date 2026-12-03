@@ -284,6 +284,11 @@ func (f *Fetcher) FetchBodyWithHeaders(ctx context.Context, url string, extra ma
 
 	body, err := f.fetchPrimaryWithHeaders(ctx, url, permanent, extra)
 	body, err = f.tryFallbacks(ctx, url, body, err)
+	if err == nil {
+		if interstitialErr := interstitialError(url, http.StatusOK, body); interstitialErr != nil {
+			body, err = nil, interstitialErr
+		}
+	}
 	if isSSRFBlocked(err) {
 		err = terminalIfBlocked(err)
 		f.countRefusal(err) // refused by a tier's own guard: redirect hop, rebind, or proxy/direct URL check
@@ -479,6 +484,9 @@ func (f *Fetcher) fetchDirectFirstWithHeaders(ctx context.Context, url string, e
 	}
 	if directErr != nil {
 		return nil, directErr
+	}
+	if interstitialErr := interstitialError(url, status, body); interstitialErr != nil {
+		return nil, interstitialErr
 	}
 	return nil, &HttpStatusError{StatusCode: status}
 }
