@@ -68,8 +68,7 @@ func (c *Client) Discover(ctx context.Context, query string, opts DiscoverOpts) 
 	if err != nil {
 		return nil, fmt.Errorf("discover: build request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
+	c.setMCPHeaders(req)
 
 	resp, err := c.http.Do(req) //nolint:gosec // baseURL is server config, not user input
 	if err != nil {
@@ -78,9 +77,8 @@ func (c *Client) Discover(ctx context.Context, query string, opts DiscoverOpts) 
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	if resp.StatusCode != http.StatusOK {
-		c.ok.Store(false)
-		return nil, fmt.Errorf("discover: go-search returned status %d", resp.StatusCode)
+	if err := c.checkStatus(resp.StatusCode, "discover: go-search"); err != nil {
+		return nil, err
 	}
 
 	jsonData, err := extractSSEData(resp.Body)

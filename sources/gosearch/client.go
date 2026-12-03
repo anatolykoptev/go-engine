@@ -1,5 +1,6 @@
 // Package gosearch provides an MCP client for go-search's MCP tools (raw_web_search, research).
 // Communicates via MCP Streamable HTTP (JSON-RPC over SSE).
+//
 //nolint:goconst
 package gosearch
 
@@ -25,7 +26,25 @@ const (
 type Client struct {
 	baseURL string
 	http    *http.Client
+	token   string // bearer consumer key; empty = no Authorization header
 	ok      atomic.Bool
+	authLog atomic.Bool // set once the first 401/403 has been logged
+}
+
+// ErrUnauthorized is returned (wrapped) when go-search answers 401/403, i.e. the
+// consumer key is missing, wrong or not scoped for the tool. It does not mark the
+// client unavailable: one bad key must not silently disable go-search for the
+// whole process, and the caller can errors.Is it to tell it from an outage.
+var ErrUnauthorized = errors.New("go-search: unauthorized")
+
+// Option configures a Client.
+type Option func(*Client)
+
+// WithToken makes the client send "Authorization: Bearer <token>" on every MCP
+// call (go-search consumer key, required once go-search enforces MCP auth).
+// An empty token sends no header. The token is never logged or put in errors.
+func WithToken(token string) Option {
+	return func(c *Client) { c.token = strings.TrimSpace(token) }
 }
 
 // Result is a single search result from go-search.
@@ -38,10 +57,13 @@ type Result struct {
 
 // NewClient creates a new go-search MCP client.
 // If baseURL is empty, the client is disabled (Available returns false).
-func NewClient(baseURL string, httpClient *http.Client) *Client {
+func NewClient(baseURL string, httpClient *http.Client, opts ...Option) *Client {
 	c := &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		http:    httpClient,
+	}
+	for _, o := range opts {
+		o(c)
 	}
 	if baseURL == "" {
 		return c
@@ -50,6 +72,34 @@ func NewClient(baseURL string, httpClient *http.Client) *Client {
 		c.http = &http.Client{Timeout: 30 * time.Second} //nolint:mnd
 	}
 	return c
+}
+
+// setMCPHeaders sets the JSON-RPC content negotiation headers and, when a token
+// is configured, the bearer credential. Shared by every /mcp call.
+func (c *Client) setMCPHeaders(req *http.Request) {
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+}
+
+// checkStatus maps a non-200 /mcp status to an error. 401/403 become
+// ErrUnauthorized (logged once, availability untouched); anything else marks the
+// client unavailable like a transport failure.
+func (c *Client) checkStatus(status int, who string) error {
+	switch status {
+	case http.StatusOK:
+		return nil
+	case http.StatusUnauthorized, http.StatusForbidden:
+		if c.authLog.CompareAndSwap(false, true) {
+			slog.Warn("go-search rejected the consumer key", slog.Int("status", status))
+		}
+		return fmt.Errorf("%s returned status %d: %w", who, status, ErrUnauthorized)
+	default:
+		c.ok.Store(false)
+		return fmt.Errorf("%s returned status %d", who, status)
+	}
 }
 
 // Available reports whether go-search was reachable at last health check.
@@ -140,8 +190,7 @@ func (c *Client) SearchWithOpts(ctx context.Context, query, timeRange string, op
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
+	c.setMCPHeaders(req)
 
 	resp, err := c.http.Do(req) //nolint:gosec // baseURL is server config, not user input
 	if err != nil {
@@ -150,9 +199,8 @@ func (c *Client) SearchWithOpts(ctx context.Context, query, timeRange string, op
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	if resp.StatusCode != http.StatusOK {
-		c.ok.Store(false)
-		return nil, fmt.Errorf("go-search returned status %d", resp.StatusCode)
+	if err := c.checkStatus(resp.StatusCode, "go-search"); err != nil {
+		return nil, err
 	}
 
 	jsonData, err := extractSSEData(resp.Body)
