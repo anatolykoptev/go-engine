@@ -1,6 +1,8 @@
 package extract
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -101,12 +103,22 @@ func rewriteKeyValueTables(doc *html.Node) {
 
 // keyValueLines returns the "Key: Value" lines of table t, or ok=false when
 // t lacks positive key/value evidence or has any row of another shape.
+// Evidence is the infobox class, or - for an ordinary table - every row
+// being th[scope=row] + td with no <caption>/<thead> (those carry a column
+// heading or units the "Key: Value" form would drop).
 func keyValueLines(t *html.Node) (lines []string, ok bool) {
 	if containsTable(t) {
 		return nil, false // nested table: the cell text is not a plain value
 	}
 	infobox := hasClass(t, "infobox") || hasClass(t, "infobox_v2")
+	caption := tableCaption(t)
+	if !infobox && (caption != "" || hasChild(t, atom.Caption) || hasChild(t, atom.Thead)) {
+		return nil, false
+	}
 
+	if caption != "" {
+		lines = append(lines, caption)
+	}
 	pairs := 0
 	for _, tr := range tableRows(t) {
 		line, isPair, rowOK := keyValueRow(rowCells(tr), infobox)
@@ -120,11 +132,14 @@ func keyValueLines(t *html.Node) (lines []string, ok bool) {
 			lines = append(lines, line)
 		}
 	}
-	if pairs < 2 || len(lines) == 0 {
+	if pairs < 2 {
 		return nil, false
 	}
 	return lines, true
 }
+
+// kvRowWidth is the width of a key/value row: a key cell plus a value cell.
+const kvRowWidth = 2
 
 // keyValueRow renders one row: a th+td pair (evidence: infobox table or
 // th[scope=row]) or, in an infobox, a lone full-width cell (title, logo,
@@ -141,7 +156,9 @@ func keyValueRow(cells []*html.Node, infobox bool) (line string, isPair, ok bool
 			return v, true, true
 		}
 		return k, true, true
-	case infobox && len(cells) == 1:
+	case infobox && len(cells) == 1 && intAttr(cells[0], "colspan") >= kvRowWidth:
+		// Only a cell spanning the whole row is a title or section header;
+		// a one-column cell in a two-column row is data of unknown meaning.
 		return cellText(cells[0]), false, true
 	}
 	return "", false, false
@@ -155,7 +172,9 @@ func tableRows(t *html.Node) []*html.Node {
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			switch c.DataAtom {
 			case atom.Tr:
-				rows = append(rows, c)
+				if !isHidden(c) {
+					rows = append(rows, c)
+				}
 			case atom.Thead, atom.Tbody, atom.Tfoot:
 				walk(c)
 			}
@@ -168,7 +187,7 @@ func tableRows(t *html.Node) []*html.Node {
 func rowCells(tr *html.Node) []*html.Node {
 	var cells []*html.Node
 	for c := tr.FirstChild; c != nil; c = c.NextSibling {
-		if c.DataAtom == atom.Th || c.DataAtom == atom.Td {
+		if (c.DataAtom == atom.Th || c.DataAtom == atom.Td) && !isHidden(c) {
 			cells = append(cells, c)
 		}
 	}
@@ -194,7 +213,7 @@ func cellText(n *html.Node) string {
 			switch {
 			case c.Type == html.TextNode:
 				b.WriteString(c.Data)
-			case c.DataAtom == atom.Script || c.DataAtom == atom.Style:
+			case c.DataAtom == atom.Script || c.DataAtom == atom.Style, isHidden(c):
 			case c.DataAtom == atom.Br || c.DataAtom == atom.Li:
 				b.WriteString(", ")
 				walk(c)
@@ -206,6 +225,51 @@ func cellText(n *html.Node) string {
 	walk(n)
 	s := strings.Join(strings.Fields(b.String()), " ")
 	return strings.Trim(strings.ReplaceAll(s, " ,", ","), ", ")
+}
+
+// tableCaption returns the text of t's own <caption>, if any.
+func tableCaption(t *html.Node) string {
+	for c := t.FirstChild; c != nil; c = c.NextSibling {
+		if c.DataAtom == atom.Caption {
+			return cellText(c)
+		}
+	}
+	return ""
+}
+
+func hasChild(n *html.Node, a atom.Atom) bool {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.DataAtom == a {
+			return true
+		}
+	}
+	return false
+}
+
+func intAttr(n *html.Node, key string) int {
+	v, _ := strconv.Atoi(strings.TrimSpace(attr(n, key)))
+	return v
+}
+
+// hiddenStyleRe matches an inline style that hides an element.
+var hiddenStyleRe = regexp.MustCompile(`(?i)(?:display\s*:\s*none|visibility\s*:\s*hidden)`)
+
+// isHidden reports whether el is hidden from readers by structural signal:
+// the hidden attribute, aria-hidden="true", class noprint, or an inline
+// display:none / visibility:hidden. The same signals trafilatura's pruner
+// acts on - it runs after this pre-pass, which would otherwise turn hidden
+// subtrees into plain paragraph text it can no longer recognise.
+func isHidden(el *html.Node) bool {
+	if el.Type != html.ElementNode {
+		return false
+	}
+	for _, a := range el.Attr {
+		if a.Key == "hidden" {
+			return true
+		}
+	}
+	return attr(el, "aria-hidden") == "true" || hasClass(el, "noprint") ||
+		hiddenStyleRe.MatchString(attr(el, "style"))
 }
 
 func nodeText(n *html.Node) string {

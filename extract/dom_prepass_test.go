@@ -37,6 +37,7 @@ func TestExtract_WikipediaInfoboxAndCitations(t *testing.T) {
 		"Original author: Salvatore Sanfilippo",
 		"License: BSD license",
 		"under the new name Valkey, retaining the BSD license.",
+		"Release: March 28, 2024\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
@@ -44,6 +45,12 @@ func TestExtract_WikipediaInfoboxAndCitations(t *testing.T) {
 	}
 	if strings.Contains(got, "DeveloperLinux") {
 		t.Errorf("cells still glued:\n%s", got)
+	}
+	// Hidden and print-only parts of the release cell must not surface.
+	for _, hidden := range []string{"years ago", "2024-03-28"} {
+		if strings.Contains(got, hidden) {
+			t.Errorf("hidden cell content %q surfaced:\n%s", hidden, got)
+		}
 	}
 	for _, marker := range []string{"[4]", "[3]", "[28]"} {
 		if strings.Contains(got, marker) {
@@ -112,6 +119,30 @@ func TestExtract_DataTableNotFlattened(t *testing.T) {
 	}
 }
 
+// The same scope=row shape with a <caption> carrying the units must keep
+// the table: "GET: 12" alone would drop "Latency (ms)".
+func TestExtract_CaptionedRowHeaderTableNotFlattened(t *testing.T) {
+	got := extractHTML(t, wrap(`<table><caption>Latency (ms)</caption>
+<tr><th scope="row">GET</th><td>12</td></tr>
+<tr><th scope="row">POST</th><td>24</td></tr></table>`))
+	for _, bad := range []string{"GET: 12", "POST: 24"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("captioned table was flattened (%q):\n%s", bad, got)
+		}
+	}
+	if !strings.Contains(got, "Latency (ms)") {
+		t.Errorf("caption lost:\n%s", got)
+	}
+}
+
+func TestKeyValueLines_Caption(t *testing.T) {
+	tbl := findFirst(parseForTest(t, `<table class="infobox"><caption>Valkey</caption><tr><th>A</th><td>1</td></tr><tr><th>B</th><td>2</td></tr></table>`), "table")
+	lines, ok := keyValueLines(tbl)
+	if !ok || len(lines) != 3 || lines[0] != "Valkey" || lines[1] != "A: 1" {
+		t.Errorf("caption must be the first line: ok=%v lines=%q", ok, lines)
+	}
+}
+
 func TestKeyValueEvidence(t *testing.T) {
 	cases := []struct {
 		name, table string
@@ -121,6 +152,11 @@ func TestKeyValueEvidence(t *testing.T) {
 		{"th scope=row rows", `<table><tr><th scope="row">A</th><td>1</td></tr><tr><th scope="row">B</th><td>2</td></tr></table>`, true},
 		{"plain th/td without evidence", `<table><tr><th>A</th><td>1</td></tr><tr><th>B</th><td>2</td></tr></table>`, false},
 		{"scope=row plus a header row", `<table><tr><th></th><th>H</th></tr><tr><th scope="row">A</th><td>1</td></tr><tr><th scope="row">B</th><td>2</td></tr></table>`, false},
+		{"infobox lone cell spanning the row", `<table class="infobox"><tr><td colspan="2">Title</td></tr><tr><th>A</th><td>1</td></tr><tr><th>B</th><td>2</td></tr></table>`, true},
+		{"infobox lone cell without colspan", `<table class="infobox"><tr><td>Title</td></tr><tr><th>A</th><td>1</td></tr><tr><th>B</th><td>2</td></tr></table>`, false},
+		{"scope=row with caption", `<table><caption>Units</caption><tr><th scope="row">A</th><td>1</td></tr><tr><th scope="row">B</th><td>2</td></tr></table>`, false},
+		{"scope=row with thead", `<table><thead><tr><td colspan="2">H</td></tr></thead><tr><th scope="row">A</th><td>1</td></tr><tr><th scope="row">B</th><td>2</td></tr></table>`, false},
+		{"hidden row ignored", `<table class="infobox"><tr style="display: none"><td>x</td><td>y</td></tr><tr><th>A</th><td>1</td></tr><tr><th>B</th><td>2</td></tr></table>`, true},
 		{"single pair", `<table class="infobox"><tr><th>A</th><td>1</td></tr></table>`, false},
 		{"nested table", `<table class="infobox"><tr><th>A</th><td><table><tr><td>x</td></tr></table></td></tr><tr><th>B</th><td>2</td></tr></table>`, false},
 		{"infobox with odd row", `<table class="infobox"><tr><th>A</th><td>1</td></tr><tr><td>x</td><td>y</td></tr><tr><th>B</th><td>2</td></tr></table>`, false},
