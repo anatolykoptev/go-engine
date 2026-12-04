@@ -92,6 +92,14 @@ type DirectConfig struct {
 	// quota is still protected; wire NewMarginaliaBudget with the consumer's
 	// *metrics.Registry to also publish the remaining-budget gauge.
 	MarginaliaBudget MarginaliaBudgetGate
+
+	// MarginaliaCache, when non-nil, serves repeated Marginalia queries from
+	// the injected store for 24 h (see the MarginaliaCache interface). This
+	// module carries no store of its own; the consuming service injects one
+	// (typically Redis-backed) at composition time. A cache hit spends no
+	// budget and issues no upstream request; a cache outage fails open, so it
+	// never blocks a search. When nil, every query goes upstream as before.
+	MarginaliaCache  MarginaliaCache
 	Yandex           YandexConfig
 	Retry            fetch.RetryConfig
 	Metrics          *metrics.Registry
@@ -329,6 +337,48 @@ func recordOxEscalation(m *metrics.Registry, engine, outcome string) {
 	m.Incr(kitmetrics.Label(metricOxEscalation, "engine", engine, "outcome", outcome))
 }
 
+// buildDirectJobs assembles the fan-out job list for one SearchDirect call.
+// marginaliaRule is the intent-routing verdict: a fired rule disables the
+// Marginalia leg. Wikipedia and Marginalia do not support recency filtering,
+// so Wikipedia is skipped when a time_range is requested (for Marginalia the
+// time_range rule is part of marginaliaRule) to avoid polluting the result
+// set with old pages. Marginalia is likewise skipped when the intent router
+// fired (news/fresh, shopping, local/maps, navigational): its indie-web index
+// adds nothing for those queries.
+func buildDirectJobs(cfg DirectConfig, query, language, marginaliaRule string) []directJob {
+	return []directJob{
+		{cfg.DDG, "ddg", func(ctx context.Context) ([]sources.Result, error) { return runDDG(ctx, cfg, query) }},
+		{cfg.Startpage, "startpage", func(ctx context.Context) ([]sources.Result, error) {
+			return runStartpage(ctx, cfg, query, language)
+		}},
+		{cfg.Brave, "brave", func(ctx context.Context) ([]sources.Result, error) { return runBrave(ctx, cfg, query) }},
+		{cfg.Reddit, "reddit", func(ctx context.Context) ([]sources.Result, error) { return runReddit(ctx, cfg, query) }},
+		{cfg.Bing, "bing", func(ctx context.Context) ([]sources.Result, error) { return runBing(ctx, cfg, query) }},
+		{cfg.Yep, "yep", func(ctx context.Context) ([]sources.Result, error) {
+			y := websearch.NewYep(websearch.WithYepBrowser(cfg.Browser))
+			return y.Search(ctx, query, websearch.SearchOpts{TimeRange: cfg.TimeRange})
+		}},
+		{cfg.Yandex.APIKey != "", "yandex", func(ctx context.Context) ([]sources.Result, error) {
+			return SearchYandexAPI(ctx, cfg.Yandex, query, "", cfg.TimeRange, cfg.Metrics)
+		}},
+		// Wikipedia and Marginalia do not support recency filtering, so skip them
+		// when a time_range is requested to avoid polluting the result set with old
+		// pages.
+		{cfg.Wikipedia && cfg.TimeRange == "", "wikipedia", func(ctx context.Context) ([]sources.Result, error) {
+			return runWikipedia(ctx, cfg, query, language)
+		}},
+		// Marginalia is skipped when the intent router fired (news/fresh,
+		// shopping, local/maps, navigational, time_range): its indie-web
+		// index adds nothing for those.
+		{cfg.Marginalia && marginaliaRule == "", "marginalia", func(ctx context.Context) ([]sources.Result, error) {
+			return runMarginalia(ctx, cfg, query)
+		}},
+		{cfg.Mojeek, "mojeek", func(ctx context.Context) ([]sources.Result, error) {
+			return runMojeek(ctx, cfg, query)
+		}},
+	}
+}
+
 // SearchDirect queries enabled direct scrapers in parallel.
 // Returns merged results and per-leg outcome stats. Failures are non-fatal.
 // DirectStats.Attempted > 0 && DirectStats.OK == 0 signals that every enabled
@@ -368,34 +418,11 @@ func SearchDirect(ctx context.Context, cfg DirectConfig, query, language string)
 	allDoneCtx, allDoneCancel := context.WithCancel(ctx)
 	defer allDoneCancel()
 
-	jobs := []directJob{
-		{cfg.DDG, "ddg", func(ctx context.Context) ([]sources.Result, error) { return runDDG(ctx, cfg, query) }},
-		{cfg.Startpage, "startpage", func(ctx context.Context) ([]sources.Result, error) {
-			return runStartpage(ctx, cfg, query, language)
-		}},
-		{cfg.Brave, "brave", func(ctx context.Context) ([]sources.Result, error) { return runBrave(ctx, cfg, query) }},
-		{cfg.Reddit, "reddit", func(ctx context.Context) ([]sources.Result, error) { return runReddit(ctx, cfg, query) }},
-		{cfg.Bing, "bing", func(ctx context.Context) ([]sources.Result, error) { return runBing(ctx, cfg, query) }},
-		{cfg.Yep, "yep", func(ctx context.Context) ([]sources.Result, error) {
-			y := websearch.NewYep(websearch.WithYepBrowser(cfg.Browser))
-			return y.Search(ctx, query, websearch.SearchOpts{TimeRange: cfg.TimeRange})
-		}},
-		{cfg.Yandex.APIKey != "", "yandex", func(ctx context.Context) ([]sources.Result, error) {
-			return SearchYandexAPI(ctx, cfg.Yandex, query, "", cfg.TimeRange, cfg.Metrics)
-		}},
-		// Wikipedia and Marginalia do not support recency filtering, so skip them
-		// when a time_range is requested to avoid polluting the result set with old
-		// pages.
-		{cfg.Wikipedia && cfg.TimeRange == "", "wikipedia", func(ctx context.Context) ([]sources.Result, error) {
-			return runWikipedia(ctx, cfg, query, language)
-		}},
-		{cfg.Marginalia && cfg.TimeRange == "", "marginalia", func(ctx context.Context) ([]sources.Result, error) {
-			return runMarginalia(ctx, cfg, query)
-		}},
-		{cfg.Mojeek, "mojeek", func(ctx context.Context) ([]sources.Result, error) {
-			return runMojeek(ctx, cfg, query)
-		}},
-	}
+	// Intent-routing verdict for Marginalia ("" = reach it); a fired rule is
+	// counted exactly once inside marginaliaRouteRule.
+	marginaliaRule := marginaliaRouteRule(cfg, query)
+
+	jobs := buildDirectJobs(cfg, query, language, marginaliaRule)
 
 	applyPacing(jobs, cfg.Pacer)
 

@@ -3,6 +3,7 @@ package search
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -255,6 +256,32 @@ func runWikipedia(ctx context.Context, cfg DirectConfig, query, language string)
 // The HTTP caller (searchMarginaliaDirect) is unexported, so runMarginalia is
 // the sole guarded entry point — no external code can bypass the budget check.
 func runMarginalia(ctx context.Context, cfg DirectConfig, query string) ([]sources.Result, error) {
+	cache := cfg.MarginaliaCache
+	cacheOn := !isNilInterface(cache)
+	var cacheKey string
+	if cacheOn {
+		cacheKey = marginaliaCacheKey(query)
+		data, err := cache.Get(ctx, cacheKey)
+		switch {
+		case err != nil:
+			// Fail open: a cache outage never blocks a search. The lookup
+			// reads as a miss and the upstream path runs as if uncached.
+			slog.Debug("marginalia cache get failed, failing open", slog.Any("error", err))
+		case data != nil:
+			var cached []sources.Result
+			if uerr := json.Unmarshal(data, &cached); uerr == nil {
+				recordMarginaliaCache(cfg.Metrics, "hit")
+				return cached, nil
+			}
+			// A corrupt entry is a miss: fall through to the upstream path,
+			// the Set below overwrites it with a fresh response.
+			slog.Debug("marginalia cache entry corrupt, treating as miss")
+		}
+		// Any lookup that did not return above is a miss: absent entry,
+		// corrupt entry, or a failed-open outage.
+		recordMarginaliaCache(cfg.Metrics, "miss")
+	}
+
 	budget := cfg.MarginaliaBudget
 	if isNilInterface(budget) {
 		budget = defaultMarginaliaBudget
@@ -269,7 +296,19 @@ func runMarginalia(ctx context.Context, cfg DirectConfig, query string) ([]sourc
 	if isNilInterface(doer) {
 		doer = marginaliaDirectDoer
 	}
-	return searchMarginaliaDirect(ctx, doer, query, cfg.MarginaliaKey, cfg.Metrics)
+	results, err := searchMarginaliaDirect(ctx, doer, query, cfg.MarginaliaKey, cfg.Metrics)
+	// Pin only a genuine upstream response. results == nil with err == nil is
+	// the rate-limited (429) degrade: caching it would pin an empty result
+	// for 24 h that the upstream never actually answered. Non-nil results
+	// include a genuine empty answer, which is safe and worth caching.
+	if cacheOn && err == nil && results != nil {
+		if data, merr := json.Marshal(results); merr == nil {
+			if serr := cache.Set(ctx, cacheKey, data, marginaliaCacheTTL); serr != nil {
+				slog.Debug("marginalia cache set failed, failing open", slog.Any("error", serr))
+			}
+		}
+	}
+	return results, err
 }
 
 // runMojeek fetches Mojeek search results via HTML parsing.

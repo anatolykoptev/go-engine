@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	stealth "github.com/anatolykoptev/go-stealth"
 
 	kithttputil "github.com/anatolykoptev/go-kit/httputil"
+	kitmetrics "github.com/anatolykoptev/go-kit/metrics"
 
 	"github.com/anatolykoptev/go-engine/metrics"
 	"github.com/anatolykoptev/go-engine/sources"
@@ -32,10 +34,46 @@ const (
 	// overrides to. It equals the daily cap the Marginalia maintainer granted
 	// for the personal non-commercial key. One budget Acquire is exactly one
 	// upstream request (runMarginalia is single-attempt), so the cap is the
-	// true upstream ceiling. The fleet's other direct sources run ~1400
-	// dispatches/day each, so wiring Marginalia in without a budget would
-	// exceed the granted quota by >10×.
-	DefaultMarginaliaDailyBudget = 100
+	// true upstream ceiling.
+	DefaultMarginaliaDailyBudget = 1000
+
+	// marginaliaResultCount is the number of results requested from the
+	// Marginalia API per query. It is a shared constant because it is part of
+	// the upstream response shape: the request URL and the response-cache key
+	// are both built from it, so changing it invalidates prior cache entries
+	// automatically.
+	marginaliaResultCount = 10
+
+	// marginaliaIntentMaxTokens is the length ceiling for the intent-keyword
+	// rules: longer queries are questions or technical descriptions by shape.
+	marginaliaIntentMaxTokens = 4
+
+	// marginaliaSignInMaxTokens is the length ceiling for the sign-in/up
+	// navigational rule ("github sign in" fits, "implement github sign in"
+	// does not).
+	marginaliaSignInMaxTokens = 3
+
+	// marginaliaLocalMaxTokens is the length ceiling for the bare map-lookup
+	// rule ("google maps" fits, "python google maps api" does not).
+	marginaliaLocalMaxTokens = 2
+
+	// marginaliaCacheTTL is how long a cached Marginalia response is served.
+	// Marginalia indexes the independent web, blogs, docs and long-tail pages,
+	// which change slowly, so 24 h staleness is acceptable for a repeat query.
+	marginaliaCacheTTL = 24 * time.Hour
+
+	// metricMarginaliaCache is the response-cache outcome counter, encoded as
+	// marginalia_cache_total{outcome=hit|miss}. A hit is served without
+	// spending budget or issuing an upstream request; a miss is any lookup
+	// that proceeded to the upstream path (absent entry, corrupt entry, or a
+	// cache outage — the cache fails open, so an outage reads as misses).
+	metricMarginaliaCache = "marginalia_cache_total"
+
+	// metricMarginaliaSkip is the intent-routing skip counter, encoded as
+	// marginalia_skip_total{rule=news_fresh|shopping|local|navigational|time_range}.
+	// Each SearchDirect call whose query is routed away from Marginalia
+	// increments exactly one rule — the one that fired.
+	metricMarginaliaSkip = "marginalia_skip_total"
 
 	// MetricMarginaliaBudgetRemaining is the gauge exposing the remaining
 	// Marginalia queries for the current UTC calendar day. The registry
@@ -140,7 +178,7 @@ func searchMarginaliaDirect(ctx context.Context, bc BrowserDoer, query, key stri
 	if key == "" {
 		key = "public"
 	}
-	apiURL := marginaliaAPIBase + url.PathEscape(key) + "/search/" + url.PathEscape(query) + "?count=10"
+	apiURL := marginaliaAPIBase + url.PathEscape(key) + "/search/" + url.PathEscape(query) + "?count=" + strconv.Itoa(marginaliaResultCount)
 
 	// redactKey is the sensitive key value to scrub from error strings. "public"
 	// is not sensitive. Both the raw and the url.PathEscape'd form appear in
@@ -268,10 +306,8 @@ type MarginaliaBudgetGate interface {
 }
 
 // MarginaliaBudget is a self-imposed per-calendar-day query cap for the
-// Marginalia source. The maintainer granted a personal non-commercial key on
-// an expectation of 50–100 queries/day; the fleet's other direct sources run
-// ~1400 dispatches/day each, so without a cap Marginalia would blow past the
-// granted quota by >10× and the key would be withdrawn.
+// Marginalia source, enforcing the daily cap the maintainer granted for the
+// personal non-commercial key (DefaultMarginaliaDailyBudget).
 //
 // Window: per UTC calendar day (reset at 00:00 UTC). UTC is chosen over a
 // host-local timezone because the search service runs on a server where UTC
@@ -280,15 +316,13 @@ type MarginaliaBudgetGate interface {
 // 2× the budget across the boundary.
 //
 // Restart behaviour: the in-memory counter resets to the full limit on every
-// process restart. Worst-case daily spend = limit × (restarts+1). With the
-// default limit of 100 and a bad day of N restarts, that is 100×(N+1) queries —
-// still far below the other sources' ~1400/day but above the 100 promised.
+// process restart. Worst-case daily spend = limit × (restarts+1).
 // This repo does NOT carry a Redis dependency for one source; instead the
 // budget is exposed as the MarginaliaBudgetGate interface so the consuming repo
 // can inject a restart-surviving Redis-backed gate at composition time (same
 // shape as internal/engine/brave_api_cap.go). When a persistent gate is
-// injected, the default of 100 is the per-calendar-day cap that survives
-// restarts — no need to lower it. When nothing is injected, the in-memory
+// injected, the default of DefaultMarginaliaDailyBudget is the per-calendar-day
+// cap that survives restarts. When nothing is injected, the in-memory
 // default applies and the operator controls deploy frequency.
 //
 // Acquire is non-blocking: when the budget is exhausted it returns false
@@ -371,3 +405,248 @@ func (b *MarginaliaBudget) publishRemaining() {
 // publish the remaining-budget gauge (wire NewMarginaliaBudget with the
 // consumer's registry for observability).
 var defaultMarginaliaBudget = newMarginaliaBudget(DefaultMarginaliaDailyBudget, nil, time.Now)
+
+// MarginaliaCache is the response-cache store the consuming service injects
+// (this module carries no store of its own — no in-process map, no Redis
+// dependency). Implementations are typically Redis-backed with a per-entry
+// TTL, shared across restarts and replicas.
+//
+// Contract:
+//   - Get returns (nil, nil) on a cache miss. Any non-nil error is an outage:
+//     runMarginalia fails open and proceeds to the upstream path, so a cache
+//     outage never blocks a search.
+//   - Set stores value under key with the given TTL (24 h for Marginalia).
+//     A Set error is logged and swallowed for the same fail-open reason.
+//
+// Keys never contain the API key (see marginaliaCacheKey), so a shared cache
+// is safe across key rotations.
+type MarginaliaCache interface {
+	Get(ctx context.Context, key string) ([]byte, error)
+	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
+}
+
+// normalizeMarginaliaQuery collapses the query for cache-key use: case and
+// whitespace insensitive, so "Golang", " golang  " and "GOLANG" share one
+// entry. Whitespace runs collapse to a single space.
+func normalizeMarginaliaQuery(query string) string {
+	return strings.ToLower(strings.Join(strings.Fields(query), " "))
+}
+
+// marginaliaCacheKey builds the response-cache key for a query. The key is
+// the normalised query plus every parameter that changes the upstream
+// response — currently only the result count, which is why the count is the
+// shared marginaliaResultCount constant rather than a literal in the URL.
+// The API key is deliberately NOT part of the cache key: it is a secret, and
+// the upstream response does not depend on which granted key asked.
+func marginaliaCacheKey(query string) string {
+	return "marginalia:v1:count=" + strconv.Itoa(marginaliaResultCount) + ":" + normalizeMarginaliaQuery(query)
+}
+
+// recordMarginaliaCache increments the cache outcome counter. Nil-safe.
+func recordMarginaliaCache(m *metrics.Registry, outcome string) {
+	if m == nil {
+		return
+	}
+	m.Incr(kitmetrics.Label(metricMarginaliaCache, "outcome", outcome))
+}
+
+// recordMarginaliaSkip increments the intent-routing skip counter for the
+// rule that fired. Nil-safe.
+func recordMarginaliaSkip(m *metrics.Registry, rule string) {
+	if m == nil {
+		return
+	}
+	m.Incr(kitmetrics.Label(metricMarginaliaSkip, "rule", rule))
+}
+
+// marginaliaTechnicalTokens is the stoplist of question/imperative/dev-term
+// tokens. A query containing any of them is treated as technical and never
+// routed away from Marginalia by the keyword rules below: a technical query
+// merely containing a news, shopping or navigation word ("how to implement
+// sign in with oauth", "python news parser") must still reach Marginalia.
+// This makes the router precision-first: it only skips queries it is sure
+// about. Navigational URL detection is exempt — a bare URL or domain is
+// unambiguous regardless.
+var marginaliaTechnicalTokens = map[string]bool{
+	"how": true, "what": true, "why": true, "which": true, "when": true,
+	"implement": true, "implementing": true, "implementation": true,
+	"build": true, "building": true, "create": true, "creating": true,
+	"add": true, "adding": true, "write": true, "writing": true,
+	"fix": true, "fixing": true, "debug": true, "debugging": true,
+	"use": true, "using": true, "install": true, "installing": true,
+	"configure": true, "configuring": true, "migrate": true, "deploy": true,
+	"tutorial": true, "example": true, "examples": true, "error": true,
+	"python": true, "golang": true, "go": true, "rust": true, "java": true,
+	"javascript": true, "typescript": true, "node": true, "react": true,
+	"api": true, "library": true, "lib": true, "package": true, "module": true,
+	"code": true, "source": true, "git": true, "docker": true,
+	"sql": true, "linux": true, "sdk": true, "cli": true, "json": true,
+	"regex": true, "function": true, "class": true, "compile": true,
+	"kubernetes": true, "npm": true, "pip": true, "cargo": true,
+	"framework": true, "vs": true, "versus": true, "alternative": true,
+	"alternatives": true, "docs": true, "documentation": true, "guide": true,
+	"integration": true, "button": true, "scrape": true, "scraping": true,
+	"parser": true, "parsing": true, "crawler": true,
+}
+
+// marginaliaWebTLDs is the set of real web TLDs used by bare-domain
+// navigational detection. Source-file and library names that merely look
+// like domains ("main.go", "index.js", "app.py", "lib.rs", "mod.ts") end in
+// code extensions that are not web TLDs, so a whitelist (rather than
+// "any dotted token") is what keeps them reaching Marginalia.
+var marginaliaWebTLDs = map[string]bool{
+	"com": true, "net": true, "org": true, "io": true, "dev": true,
+	"ai": true, "app": true, "co": true, "me": true, "info": true,
+	"biz": true, "xyz": true, "site": true, "online": true, "tech": true,
+	"cloud": true, "edu": true, "gov": true, "ru": true, "de": true,
+	"fr": true, "uk": true, "us": true, "ca": true, "au": true, "jp": true,
+	"nl": true, "se": true, "no": true, "fi": true, "es": true, "it": true,
+	"ch": true, "at": true, "be": true, "gg": true, "fm": true, "tv": true,
+}
+
+// isMarginaliaBareDomain reports whether token is a bare domain or host with
+// a real web TLD ("github.com", "news.ycombinator.com"), including a host
+// with a path ("github.com/user/repo"). Code-file lookalikes are excluded by
+// the TLD whitelist.
+func isMarginaliaBareDomain(token string) bool {
+	host := token
+	if i := strings.IndexByte(host, '/'); i >= 0 {
+		host = host[:i]
+	}
+	host = strings.TrimPrefix(host, "www.")
+	if !strings.Contains(host, ".") {
+		return false
+	}
+	for _, c := range host {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '-' {
+			return false
+		}
+	}
+	tld := host[strings.LastIndexByte(host, '.')+1:]
+	return marginaliaWebTLDs[tld]
+}
+
+// Edge-anchored intent keyword sets for marginaliaKeywordRule. Anchored
+// position matters: the closer/opener role decides intent, while a keyword
+// in the middle of a query is incidental.
+var (
+	marginaliaNewsOpeners     = map[string]bool{"latest": true, "breaking": true}
+	marginaliaNewsClosers     = map[string]bool{"news": true, "headlines": true}
+	marginaliaShoppingOpeners = map[string]bool{"buy": true, "shop": true, "order": true, "purchase": true}
+	marginaliaShoppingClosers = map[string]bool{"price": true, "prices": true, "deal": true, "deals": true, "sale": true, "cheap": true}
+)
+
+// marginaliaSkipRule is the single intent-routing decision point for the
+// Marginalia source (a planned universal query classifier will replace it;
+// until then ALL Marginalia routing logic lives here, so there is exactly
+// one place to change).
+//
+// Marginalia indexes the independent web, blogs, docs and long-tail pages, so
+// it adds nothing for news/fresh, shopping, local/maps and navigational
+// queries, nor for time-bounded searches (the API has no recency filter).
+// The function returns the name of the rule that fired — "time_range",
+// "news_fresh", "shopping", "local", "navigational" — or "" when the query
+// should reach Marginalia. SearchDirect counts each skip under that rule.
+//
+// The classifier is deliberately precision-first and crude: it fires only on
+// short queries (≤4 tokens) whose intent keyword is anchored at the query's
+// edge (first or last token), and never fires at all when any token is a
+// technical marker. That is what lets "tech news" skip while "python news
+// parser library" reaches Marginalia, and lets "github sign in" skip while
+// "implement github oauth sign in" reaches it.
+func marginaliaSkipRule(query, timeRange string) string {
+	if timeRange != "" {
+		return "time_range"
+	}
+	q := normalizeMarginaliaQuery(query)
+	tokens := strings.Fields(q)
+	if len(tokens) == 0 {
+		return ""
+	}
+
+	// Navigational URL/bare-domain detection is exempt from the technical
+	// stoplist: a lone URL or domain token is unambiguous (there is no
+	// technical question hiding inside one token). A file or library name
+	// that looks like a domain ("main.go", "index.js") does not match — its
+	// extension is not a web TLD.
+	if len(tokens) == 1 && marginaliaIsURLToken(tokens[0]) {
+		return "navigational"
+	}
+
+	// Keyword rules apply to short queries only; longer queries are
+	// questions or technical descriptions by shape.
+	if len(tokens) > marginaliaIntentMaxTokens {
+		return ""
+	}
+	// Technical-marker guard: any dev/question token anywhere in the query
+	// means the intent keyword is incidental, not the intent.
+	for _, tok := range tokens {
+		if marginaliaTechnicalTokens[tok] {
+			return ""
+		}
+	}
+	return marginaliaKeywordRule(q, tokens)
+}
+
+// marginaliaIsURLToken reports whether a lone query token is a URL or a bare
+// domain with a real web TLD.
+func marginaliaIsURLToken(t string) bool {
+	if strings.HasPrefix(t, "http://") || strings.HasPrefix(t, "https://") || strings.HasPrefix(t, "www.") {
+		return true
+	}
+	return isMarginaliaBareDomain(t)
+}
+
+// marginaliaKeywordRule evaluates the edge-anchored keyword rules for a short
+// query that has already passed the length and technical-marker guards.
+func marginaliaKeywordRule(q string, tokens []string) string {
+	first, last := tokens[0], tokens[len(tokens)-1]
+	if rule := marginaliaSignInRule(q, len(tokens)); rule != "" {
+		return rule
+	}
+	if marginaliaNewsClosers[last] || marginaliaNewsOpeners[first] {
+		return "news_fresh"
+	}
+	if marginaliaShoppingOpeners[first] || marginaliaShoppingClosers[last] {
+		return "shopping"
+	}
+	return marginaliaLocalRule(q, first, last, len(tokens))
+}
+
+// marginaliaSignInRule matches a very short query ending in a sign-in phrase
+// ("github sign in", "twitter login"). The technical guard keeps
+// "implement sign in" and "how to implement sign in" reaching Marginalia.
+func marginaliaSignInRule(q string, nTokens int) string {
+	if nTokens > marginaliaSignInMaxTokens {
+		return ""
+	}
+	for _, phrase := range []string{"sign in", "signin", "log in", "login", "sign up", "signup"} {
+		if strings.HasSuffix(q, phrase) {
+			return "navigational"
+		}
+	}
+	return ""
+}
+
+// marginaliaLocalRule matches "near me" phrasing, a directions request, or a
+// short bare map lookup ("google maps" — two tokens, closer "maps").
+func marginaliaLocalRule(q, first, last string, nTokens int) string {
+	if strings.Contains(q, "near me") || first == "directions" || last == "directions" {
+		return "local"
+	}
+	if nTokens <= marginaliaLocalMaxTokens && (last == "map" || last == "maps") {
+		return "local"
+	}
+	return ""
+}
+
+// marginaliaRouteRule computes the intent-routing verdict for one SearchDirect
+// call and counts the skip under the rule that fired (exactly once per call,
+// only when Marginalia is enabled).
+func marginaliaRouteRule(cfg DirectConfig, query string) string {
+	rule := marginaliaSkipRule(query, cfg.TimeRange)
+	if cfg.Marginalia && rule != "" {
+		recordMarginaliaSkip(cfg.Metrics, rule)
+	}
+	return rule
+}

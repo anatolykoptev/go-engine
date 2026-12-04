@@ -8,10 +8,10 @@ import (
 )
 
 type stubDoer struct {
-	status int
-	err    error
-	body   string
-	called int
+	status  int
+	err     error
+	body    string
+	called  int
 	gotBody string
 }
 
