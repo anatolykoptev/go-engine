@@ -249,12 +249,26 @@ func runWikipedia(ctx context.Context, cfg DirectConfig, query, language string)
 // interface holding a typed-nil *MarginaliaBudget passes `!= nil` and then
 // panics on Acquire. This is the same guard used for MojeekBrowser.
 //
+// When cfg.MarginaliaCache is set, a cached response (24 h, keyed by the
+// normalised query plus count and page) is returned before the budget is
+// consulted, so a hit spends no quota.
+//
 // One Acquire is exactly one upstream request: the call is single-attempt on a
 // direct (no-proxy) doer, so there is no fallback replay or retry.
 //
 // The HTTP caller (searchMarginaliaDirect) is unexported, so runMarginalia is
 // the sole guarded entry point — no external code can bypass the budget check.
 func runMarginalia(ctx context.Context, cfg DirectConfig, query string) ([]sources.Result, error) {
+	// Cache first, before Acquire: a hit spends no budget and no upstream request.
+	cache := cfg.MarginaliaCache
+	cacheOn := !isNilInterface(cache)
+	var cacheKey string
+	if cacheOn {
+		cacheKey = marginaliaCacheKey(query)
+		if res, ok := marginaliaCacheGet(ctx, cache, cacheKey, cfg.Metrics); ok {
+			return res, nil
+		}
+	}
 	budget := cfg.MarginaliaBudget
 	if isNilInterface(budget) {
 		budget = defaultMarginaliaBudget
@@ -269,7 +283,11 @@ func runMarginalia(ctx context.Context, cfg DirectConfig, query string) ([]sourc
 	if isNilInterface(doer) {
 		doer = marginaliaDirectDoer
 	}
-	return searchMarginaliaDirect(ctx, doer, query, cfg.MarginaliaKey, cfg.Metrics)
+	res, err := searchMarginaliaDirect(ctx, doer, query, cfg.MarginaliaKey, cfg.Metrics)
+	if err == nil && cacheOn {
+		marginaliaCacheSet(ctx, cache, cacheKey, res)
+	}
+	return res, err
 }
 
 // runMojeek fetches Mojeek search results via HTML parsing.

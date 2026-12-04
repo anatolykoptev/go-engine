@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,18 +25,29 @@ import (
 
 const (
 	metricMarginaliaRequests = "marginalia_requests"
-	marginaliaDirectScore    = 1.0
+
+	// Cache outcome counters: hit = served from the cache with no budget spent,
+	// miss = fell through to the budget gate and the upstream request.
+	metricMarginaliaCacheHits   = "marginalia_cache_hits"
+	metricMarginaliaCacheMisses = "marginalia_cache_misses"
+	marginaliaDirectScore       = 1.0
 
 	// DefaultMarginaliaDailyBudget is the default per-calendar-day query cap
 	// enforced by MarginaliaBudget when NewMarginaliaBudget is called with a
 	// non-positive limit, and the ceiling consumers should clamp operator
-	// overrides to. It equals the daily cap the Marginalia maintainer granted
-	// for the personal non-commercial key. One budget Acquire is exactly one
-	// upstream request (runMarginalia is single-attempt), so the cap is the
-	// true upstream ceiling. The fleet's other direct sources run ~1400
-	// dispatches/day each, so wiring Marginalia in without a budget would
-	// exceed the granted quota by >10×.
-	DefaultMarginaliaDailyBudget = 100
+	// overrides to. The owner raised it from the maintainer's 50-100/day
+	// expectation to 1000/day knowingly. One budget Acquire is exactly one
+	// upstream request (runMarginalia is single-attempt, and a cache hit
+	// never reaches Acquire), so the cap is the true upstream ceiling.
+	DefaultMarginaliaDailyBudget = 1000
+
+	// MarginaliaCacheTTL is how long a cached Marginalia response lives. The
+	// index changes slowly, and every hit saves one budgeted upstream request.
+	MarginaliaCacheTTL = 24 * time.Hour
+
+	// marginaliaResultCount is the count query parameter of every request and
+	// part of the cache key, so the two cannot drift apart.
+	marginaliaResultCount = 10
 
 	// MetricMarginaliaBudgetRemaining is the gauge exposing the remaining
 	// Marginalia queries for the current UTC calendar day. The registry
@@ -140,7 +152,7 @@ func searchMarginaliaDirect(ctx context.Context, bc BrowserDoer, query, key stri
 	if key == "" {
 		key = "public"
 	}
-	apiURL := marginaliaAPIBase + url.PathEscape(key) + "/search/" + url.PathEscape(query) + "?count=10"
+	apiURL := marginaliaAPIBase + url.PathEscape(key) + "/search/" + url.PathEscape(query) + "?count=" + strconv.Itoa(marginaliaResultCount)
 
 	// redactKey is the sensitive key value to scrub from error strings. "public"
 	// is not sensitive. Both the raw and the url.PathEscape'd form appear in
@@ -281,13 +293,12 @@ type MarginaliaBudgetGate interface {
 //
 // Restart behaviour: the in-memory counter resets to the full limit on every
 // process restart. Worst-case daily spend = limit × (restarts+1). With the
-// default limit of 100 and a bad day of N restarts, that is 100×(N+1) queries —
-// still far below the other sources' ~1400/day but above the 100 promised.
+// default limit of 1000 and a bad day of N restarts, that is 1000×(N+1) queries.
 // This repo does NOT carry a Redis dependency for one source; instead the
 // budget is exposed as the MarginaliaBudgetGate interface so the consuming repo
 // can inject a restart-surviving Redis-backed gate at composition time (same
 // shape as internal/engine/brave_api_cap.go). When a persistent gate is
-// injected, the default of 100 is the per-calendar-day cap that survives
+// injected, the default of 1000 is the per-calendar-day cap that survives
 // restarts — no need to lower it. When nothing is injected, the in-memory
 // default applies and the operator controls deploy frequency.
 //
