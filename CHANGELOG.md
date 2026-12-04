@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.57.2](https://github.com/anatolykoptev/go-engine/compare/v1.57.1...v1.57.2) (2026-12-04)
+
+
+### Fixed
+
+* **search:** log only scheme and host for fetch URLs ([#129](https://github.com/anatolykoptev/go-engine/issues/129)) ([6005c7b](https://github.com/anatolykoptev/go-engine/commit/6005c7be334c74efb257e5125f037cf1e62f5715))
+
 ## [1.57.1](https://github.com/anatolykoptev/go-engine/compare/v1.57.0...v1.57.1) (2026-12-03)
 
 
