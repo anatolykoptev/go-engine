@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 	"github.com/anatolykoptev/go-engine/metrics"
 	"github.com/anatolykoptev/go-engine/sources"
 )
@@ -76,7 +77,7 @@ func SearchBraveAPI(ctx context.Context, apiKey, query string, m *metrics.Regist
 
 	body, err := braveAPIFetch(ctx, reqURL, headers)
 	if err != nil {
-		slog.Warn("brave_api fetch error", slog.Any("error", err))
+		slog.Warn("brave_api fetch error", slog.Any("error", safeurl.RedactErr(err)))
 		incrSourceResult(m, "brave_api", "fail")
 		return nil, nil //nolint:nilerr // non-fatal: escalation just skips
 	}

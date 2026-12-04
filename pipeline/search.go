@@ -8,6 +8,7 @@ import (
 
 	kitmetrics "github.com/anatolykoptev/go-kit/metrics"
 
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 	"github.com/anatolykoptev/go-engine/llm"
 	"github.com/anatolykoptev/go-engine/metrics"
 	"github.com/anatolykoptev/go-engine/sources"
@@ -134,7 +135,7 @@ func collectPipelineResults(ch <-chan pipelineSourceResult, m *metrics.Registry,
 			recordPipelineSourceResult(m, r.name, "fail")
 			slog.Warn("source search failed",
 				slog.String("source", r.name),
-				slog.Any("err", r.err),
+				slog.Any("err", safeurl.RedactErr(r.err)),
 			)
 			continue
 		}

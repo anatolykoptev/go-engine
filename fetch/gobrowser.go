@@ -91,7 +91,6 @@ func (f *Fetcher) fetchViaGoBrowser(ctx context.Context, pageURL string) ([]byte
 
 	slog.Debug("go-browser fallback ok",
 		slog.String("url", safeurl.ForLog(pageURL)),
-		slog.String("title", result.Title),
 		slog.Int("size", len(result.HTML)))
 
 	return []byte(result.HTML), nil

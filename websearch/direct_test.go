@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"testing"
+
+	"github.com/anatolykoptev/go-engine/internal/logcapture"
 )
 
 // directMockBrowser returns canned responses for direct_test.
@@ -50,4 +52,20 @@ func TestSearchDirect_ContextCancelled(t *testing.T) {
 	results := SearchDirect(ctx, cfg, "test", "en")
 	// Results may be nil or empty, both are fine.
 	_ = results
+}
+
+// TestSearchDirect_FailureLogOmitsURL: a scraper failing with a transport error
+// is logged without the request URL it quotes.
+func TestSearchDirect_FailureLogOmitsURL(t *testing.T) {
+	buf := logcapture.Default(t)
+	cfg := DirectConfig{
+		DDG: true,
+		Browser: &mockBrowser{fn: func(_, u string, _ map[string]string, _ io.Reader) ([]byte, map[string]string, int, error) {
+			return nil, nil, 0, logcapture.URLError(u + "?k=" + logcapture.KeySentinel + "/search/&count=10")
+		}},
+	}
+
+	SearchDirect(context.Background(), cfg, "go", "en")
+
+	logcapture.AssertNoKey(t, buf.String())
 }

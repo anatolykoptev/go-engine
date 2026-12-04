@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	"golang.org/x/time/rate"
+
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 )
 
 // DirectConfig controls the SearchDirect fan-out behavior.
@@ -38,7 +40,7 @@ func SearchDirect(ctx context.Context, cfg DirectConfig, query, language string)
 
 	collect := func(results []Result, err error, label string) {
 		if err != nil {
-			slog.Debug(label+" direct failed", slog.Any("error", err))
+			slog.Debug(label+" direct failed", slog.Any("error", safeurl.RedactErr(err)))
 			return
 		}
 		slog.Debug(label+" direct results", slog.Int("count", len(results)))

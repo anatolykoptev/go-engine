@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 )
 
 const (
@@ -83,7 +85,7 @@ func (d *DDG) Search(ctx context.Context, query string, opts SearchOpts) ([]Resu
 		return applyLimit(results, opts.Limit), nil
 	}
 	if err != nil {
-		slog.Debug("ddg html failed, trying d.js", slog.Any("error", err))
+		slog.Debug("ddg html failed, trying d.js", slog.Any("error", safeurl.RedactErr(err)))
 	}
 
 	vqd, err := d.getVQD(ctx, query)

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 )
 
 const (
@@ -122,7 +124,7 @@ func (c *Client) CheckHealth(ctx context.Context) bool {
 	}
 	resp, err := c.http.Do(req) //nolint:gosec // baseURL is server config, not user input
 	if err != nil {
-		slog.Warn("go-search health check failed", slog.Any("error", err))
+		slog.Warn("go-search health check failed", slog.Any("error", safeurl.RedactErr(err)))
 		c.ok.Store(false)
 		return false
 	}

@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"testing"
+
+	"github.com/anatolykoptev/go-engine/internal/logcapture"
 )
 
 // mockBrowser implements BrowserDoer for testing.
@@ -188,4 +190,23 @@ func TestNewDDG_NoBrowser(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when no BrowserDoer provided")
 	}
+}
+
+// TestDDG_FailureLogsOmitURL: the HTML-lite failure is logged before the d.js
+// fallback; the transport error it carries quotes the request URL.
+func TestDDG_FailureLogsOmitURL(t *testing.T) {
+	buf := logcapture.Default(t)
+	bc := &mockBrowser{fn: func(_, u string, _ map[string]string, _ io.Reader) ([]byte, map[string]string, int, error) {
+		return nil, nil, 0, logcapture.URLError(u + "?k=" + logcapture.KeySentinel + "/search/&count=10")
+	}}
+	d, err := NewDDG(WithDDGBrowser(bc))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := d.Search(context.Background(), "go", SearchOpts{}); err == nil {
+		t.Fatal("expected the search to fail")
+	}
+
+	logcapture.AssertNoKey(t, buf.String())
 }

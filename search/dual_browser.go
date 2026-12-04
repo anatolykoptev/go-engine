@@ -75,7 +75,7 @@ func (d *dualBrowser) Do(method, url string, headers map[string]string, body io.
 		slog.String("url", safeurl.ForLog(url)),
 		slog.Int("status", status),
 		slog.String("reason", reason),
-		slog.Any("error", err))
+		slog.Any("error", safeurl.RedactErr(err)))
 
 	return d.fallback.Do(method, url, headers, readerFor(bodyBytes))
 }

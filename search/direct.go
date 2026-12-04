@@ -16,6 +16,7 @@ import (
 	"github.com/anatolykoptev/go-stealth/ratelimit"
 
 	"github.com/anatolykoptev/go-engine/fetch"
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 	"github.com/anatolykoptev/go-engine/metrics"
 	"github.com/anatolykoptev/go-engine/sources"
 	"github.com/anatolykoptev/go-engine/websearch"
@@ -484,14 +485,14 @@ func handleSourceError(r directResult, m *metrics.Registry, blockCache *fetch.Di
 		recordSourceResult(m, r.label, "blocked")
 		slog.Warn("search source blocked (non-timeout hard failure); scheduling ox escalation",
 			slog.String("source", r.label),
-			slog.Any("error", r.err),
+			slog.Any("error", safeurl.RedactErr(r.err)),
 		)
 		if blockCache != nil {
 			blockCache.Mark(r.label)
 		}
 	default:
 		recordSourceResult(m, r.label, "fail")
-		slog.Warn("search source failed", slog.String("source", r.label), slog.Any("error", r.err))
+		slog.Warn("search source failed", slog.String("source", r.label), slog.Any("error", safeurl.RedactErr(r.err)))
 	}
 }
 
