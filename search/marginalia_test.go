@@ -452,3 +452,29 @@ func TestRunMarginalia_DefaultDoerIsDirect(t *testing.T) {
 		t.Fatalf("browser calls: cfg.Browser=%d direct=%d, want 0 and 1", proxied.called, direct.called)
 	}
 }
+
+// TestMarginaliaDirectDoer_NoProxyNoRedirect asserts the default doer ignores
+// the proxy environment (the key is a URL path segment) and never follows a
+// redirect (each hop is an extra upstream request).
+//
+// RED-ON-REVERT: build the doer with NewHTTPDoer() (nil transport -> clone of
+// http.DefaultTransport, Proxy=ProxyFromEnvironment) -> Proxy resolves to the
+// env proxy and CheckRedirect is nil -> both assertions fail.
+func TestMarginaliaDirectDoer_NoProxyNoRedirect(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:9")
+	c := newMarginaliaBase()
+	tr := c.Transport.(*http.Transport)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.marginalia.nu/k/search/x", nil)
+	if tr.Proxy != nil {
+		if pu, _ := tr.Proxy(req); pu != nil {
+			t.Fatalf("marginalia transport would use proxy %v", pu)
+		}
+	}
+	if c.CheckRedirect == nil || !errors.Is(c.CheckRedirect(req, nil), http.ErrUseLastResponse) {
+		t.Fatal("marginalia client must not follow redirects")
+	}
+	if d := newMarginaliaDoer(); d.Client.CheckRedirect == nil {
+		t.Fatal("SSRF-guarded client dropped CheckRedirect")
+	}
+}

@@ -15,6 +15,8 @@ import (
 
 	stealth "github.com/anatolykoptev/go-stealth"
 
+	kithttputil "github.com/anatolykoptev/go-kit/httputil"
+
 	"github.com/anatolykoptev/go-engine/metrics"
 	"github.com/anatolykoptev/go-engine/sources"
 	"github.com/anatolykoptev/go-engine/websearch"
@@ -57,7 +59,30 @@ var marginaliaAPIBase = "https://api.marginalia.nu/"
 // Marginalia is a keyed API, so the key must not travel through a proxy and a
 // failed request must not be replayed (each replay would spend granted quota
 // the budget gate did not count).
-var marginaliaDirectDoer BrowserDoer = NewHTTPDoer()
+var marginaliaDirectDoer BrowserDoer = newMarginaliaDoer()
+
+// newMarginaliaBase returns the base client for the Marginalia doer: an
+// explicit transport with Proxy=nil (http.DefaultTransport honours
+// HTTP(S)_PROXY from the environment, which would carry the keyed URL through
+// a proxy) and redirects disabled (each hop would be another upstream
+// request, one Acquire must stay one request).
+func newMarginaliaBase() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	return &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// newMarginaliaDoer wraps newMarginaliaBase with the go-kit SSRF guard, which
+// keeps the explicit transport (Proxy stays nil) and CheckRedirect.
+func newMarginaliaDoer() *HTTPDoer {
+	return &HTTPDoer{Client: kithttputil.NewSSRFGuardedClient(newMarginaliaBase())}
+}
 
 // ErrMarginaliaQuotaExhausted is returned by runMarginalia when the daily
 // Marginalia budget is spent. It is a deliberate shed outcome, NOT an engine
