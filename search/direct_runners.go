@@ -241,13 +241,16 @@ func runWikipedia(ctx context.Context, cfg DirectConfig, query, language string)
 // budget sheds promptly with ErrMarginaliaQuotaExhausted (a distinguishable
 // shed outcome, not an engine failure) and the outbound HTTP call is never
 // made. When cfg.MarginaliaBudget is nil a package-level default budget
-// (limit = defaultMarginaliaDailyBudget) is used so the courtesy quota is
+// (limit = DefaultMarginaliaDailyBudget) is used so the courtesy quota is
 // protected even under operator misconfiguration; wiring a budget with the
 // consumer's *metrics.Registry additionally publishes the remaining gauge.
 //
 // isNilInterface (not a plain == nil) guards the typed-nil pitfall: an
 // interface holding a typed-nil *MarginaliaBudget passes `!= nil` and then
 // panics on Acquire. This is the same guard used for MojeekBrowser.
+//
+// One Acquire is exactly one upstream request: the call is single-attempt on a
+// direct (no-proxy) doer, so there is no fallback replay or retry.
 //
 // The HTTP caller (searchMarginaliaDirect) is unexported, so runMarginalia is
 // the sole guarded entry point — no external code can bypass the budget check.
@@ -259,7 +262,14 @@ func runMarginalia(ctx context.Context, cfg DirectConfig, query string) ([]sourc
 	if !budget.Acquire() {
 		return nil, ErrMarginaliaQuotaExhausted
 	}
-	return searchMarginaliaDirect(ctx, cfg.Browser, query, cfg.MarginaliaKey, cfg.Metrics)
+	// Single attempt on a direct doer: never cfg.Browser, whose dual/retrying
+	// wrapper would replay a failed request on the proxy (spending quota the
+	// budget did not count and sending the key through the proxy).
+	doer := cfg.MarginaliaDoer
+	if isNilInterface(doer) {
+		doer = marginaliaDirectDoer
+	}
+	return searchMarginaliaDirect(ctx, doer, query, cfg.MarginaliaKey, cfg.Metrics)
 }
 
 // runMojeek fetches Mojeek search results via HTML parsing.

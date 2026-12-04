@@ -15,6 +15,8 @@ import (
 
 	stealth "github.com/anatolykoptev/go-stealth"
 
+	kithttputil "github.com/anatolykoptev/go-kit/httputil"
+
 	"github.com/anatolykoptev/go-engine/metrics"
 	"github.com/anatolykoptev/go-engine/sources"
 	"github.com/anatolykoptev/go-engine/websearch"
@@ -24,27 +26,63 @@ const (
 	metricMarginaliaRequests = "marginalia_requests"
 	marginaliaDirectScore    = 1.0
 
-	// defaultMarginaliaDailyBudget is the default per-calendar-day query cap
+	// DefaultMarginaliaDailyBudget is the default per-calendar-day query cap
 	// enforced by MarginaliaBudget when NewMarginaliaBudget is called with a
-	// non-positive limit. The Marginalia maintainer granted a personal
-	// non-commercial key on an explicit expectation of 50–100 queries/day; 80
-	// sits in the middle of that range, leaving headroom on both ends. The
-	// fleet's other direct sources run ~1400 dispatches/day each, so wiring
-	// Marginalia in without a budget would exceed the granted quota by >10×.
-	defaultMarginaliaDailyBudget = 80
+	// non-positive limit, and the ceiling consumers should clamp operator
+	// overrides to. It equals the daily cap the Marginalia maintainer granted
+	// for the personal non-commercial key. One budget Acquire is exactly one
+	// upstream request (runMarginalia is single-attempt), so the cap is the
+	// true upstream ceiling. The fleet's other direct sources run ~1400
+	// dispatches/day each, so wiring Marginalia in without a budget would
+	// exceed the granted quota by >10×.
+	DefaultMarginaliaDailyBudget = 100
 
-	// metricMarginaliaBudgetRemaining is the gauge exposing the remaining
+	// MetricMarginaliaBudgetRemaining is the gauge exposing the remaining
 	// Marginalia queries for the current UTC calendar day. The registry
 	// namespace supplies the prefix at exposition time so it groups with
 	// the sibling fan-out metrics in go-search dashboards. Exhaustion is observable as
 	// this gauge reaching 0, rather than inferred from an absence of results.
-	metricMarginaliaBudgetRemaining = "marginalia_budget_remaining"
+	MetricMarginaliaBudgetRemaining = "marginalia_budget_remaining"
 
 	// marginaliaSourceURL is the link-back the operator promised the
 	// Marginalia maintainer in exchange for the personal key. Surfaced in
 	// every result's Metadata so a consumer can credit + link the source.
 	marginaliaSourceURL = "https://search.marginalia.nu/"
 )
+
+// marginaliaAPIBase is the Marginalia API origin. A var so tests can point it
+// at an httptest server and count real upstream requests.
+var marginaliaAPIBase = "https://api.marginalia.nu/"
+
+// marginaliaDirectDoer is the default doer for Marginalia: a plain,
+// SSRF-guarded http.Client with no proxy, no fallback replay and no retry.
+// Marginalia is a keyed API, so the key must not travel through a proxy and a
+// failed request must not be replayed (each replay would spend granted quota
+// the budget gate did not count).
+var marginaliaDirectDoer BrowserDoer = newMarginaliaDoer()
+
+// newMarginaliaBase returns the base client for the Marginalia doer: an
+// explicit transport with Proxy=nil (http.DefaultTransport honours
+// HTTP(S)_PROXY from the environment, which would carry the keyed URL through
+// a proxy) and redirects disabled (each hop would be another upstream
+// request, one Acquire must stay one request).
+func newMarginaliaBase() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	return &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// newMarginaliaDoer wraps newMarginaliaBase with the go-kit SSRF guard, which
+// keeps the explicit transport (Proxy stays nil) and CheckRedirect.
+func newMarginaliaDoer() *HTTPDoer {
+	return &HTTPDoer{Client: kithttputil.NewSSRFGuardedClient(newMarginaliaBase())}
+}
 
 // ErrMarginaliaQuotaExhausted is returned by runMarginalia when the daily
 // Marginalia budget is spent. It is a deliberate shed outcome, NOT an engine
@@ -102,7 +140,7 @@ func searchMarginaliaDirect(ctx context.Context, bc BrowserDoer, query, key stri
 	if key == "" {
 		key = "public"
 	}
-	apiURL := "https://api.marginalia.nu/" + url.PathEscape(key) + "/search/" + url.PathEscape(query) + "?count=10"
+	apiURL := marginaliaAPIBase + url.PathEscape(key) + "/search/" + url.PathEscape(query) + "?count=10"
 
 	// redactKey is the sensitive key value to scrub from error strings. "public"
 	// is not sensitive. Both the raw and the url.PathEscape'd form appear in
@@ -211,7 +249,7 @@ func ParseMarginaliaJSON(data []byte) ([]sources.Result, error) {
 // outage must never amplify spend. Do not invert this to fail-open.
 //
 // The default in-memory implementation is *MarginaliaBudget (resets on process
-// restart, limit = defaultMarginaliaDailyBudget). A restart-surviving
+// restart, limit = DefaultMarginaliaDailyBudget). A restart-surviving
 // implementation (Redis-backed, UTC calendar day) is injected by the consuming
 // repo at composition time — see the report for exactly what the consuming repo
 // must provide. When nothing is injected, the package-level default
@@ -234,23 +272,23 @@ type MarginaliaBudgetGate interface {
 //
 // Restart behaviour: the in-memory counter resets to the full limit on every
 // process restart. Worst-case daily spend = limit × (restarts+1). With the
-// default limit of 80 and a bad day of N restarts, that is 80×(N+1) queries —
+// default limit of 100 and a bad day of N restarts, that is 100×(N+1) queries —
 // still far below the other sources' ~1400/day but above the 100 promised.
 // This repo does NOT carry a Redis dependency for one source; instead the
 // budget is exposed as the MarginaliaBudgetGate interface so the consuming repo
 // can inject a restart-surviving Redis-backed gate at composition time (same
 // shape as internal/engine/brave_api_cap.go). When a persistent gate is
-// injected, the default of 80 is the per-calendar-day cap that survives
+// injected, the default of 100 is the per-calendar-day cap that survives
 // restarts — no need to lower it. When nothing is injected, the in-memory
 // default applies and the operator controls deploy frequency.
 //
 // Acquire is non-blocking: when the budget is exhausted it returns false
 // promptly so the source sheds load rather than queueing. The remaining budget
-// is published to the metricMarginaliaBudgetRemaining gauge so exhaustion is
+// is published to the MetricMarginaliaBudgetRemaining gauge so exhaustion is
 // observable (gauge → 0) rather than inferred from an absence of results.
 //
 // A nil *MarginaliaBudget in DirectConfig falls back to a package-level
-// default instance (limit = defaultMarginaliaDailyBudget, no metrics registry)
+// default instance (limit = DefaultMarginaliaDailyBudget, no metrics registry)
 // so the quota is enforced even when the consumer has not wired one; wiring
 // NewMarginaliaBudget with the consumer's *metrics.Registry additionally
 // publishes the remaining-budget gauge.
@@ -265,7 +303,7 @@ type MarginaliaBudget struct {
 }
 
 // NewMarginaliaBudget returns a MarginaliaBudget with the given per-day limit.
-// A non-positive limit defaults to defaultMarginaliaDailyBudget. When m is
+// A non-positive limit defaults to DefaultMarginaliaDailyBudget. When m is
 // non-nil the remaining-budget gauge is published.
 func NewMarginaliaBudget(limit int, m *metrics.Registry) *MarginaliaBudget {
 	return newMarginaliaBudget(limit, m, time.Now)
@@ -274,7 +312,7 @@ func NewMarginaliaBudget(limit int, m *metrics.Registry) *MarginaliaBudget {
 // newMarginaliaBudget is the testable constructor with an injectable clock.
 func newMarginaliaBudget(limit int, m *metrics.Registry, now func() time.Time) *MarginaliaBudget {
 	if limit <= 0 {
-		limit = defaultMarginaliaDailyBudget
+		limit = DefaultMarginaliaDailyBudget
 	}
 	b := &MarginaliaBudget{limit: limit, now: now, m: m}
 	b.reset(now())
@@ -314,7 +352,7 @@ func (b *MarginaliaBudget) publishRemaining() {
 	if b.m == nil {
 		return
 	}
-	b.m.Gauge(metricMarginaliaBudgetRemaining).Set(float64(b.limit - b.spent))
+	b.m.Gauge(MetricMarginaliaBudgetRemaining).Set(float64(b.limit - b.spent))
 }
 
 // defaultMarginaliaBudget is the package-level fallback used when a
@@ -323,4 +361,4 @@ func (b *MarginaliaBudget) publishRemaining() {
 // operator misconfiguration, but it has no metrics registry and so does not
 // publish the remaining-budget gauge (wire NewMarginaliaBudget with the
 // consumer's registry for observability).
-var defaultMarginaliaBudget = newMarginaliaBudget(defaultMarginaliaDailyBudget, nil, time.Now)
+var defaultMarginaliaBudget = newMarginaliaBudget(DefaultMarginaliaDailyBudget, nil, time.Now)
