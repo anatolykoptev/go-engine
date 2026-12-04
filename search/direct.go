@@ -92,6 +92,11 @@ type DirectConfig struct {
 	// quota is still protected; wire NewMarginaliaBudget with the consumer's
 	// *metrics.Registry to also publish the remaining-budget gauge.
 	MarginaliaBudget MarginaliaBudgetGate
+
+	// MarginaliaCache, when non-nil, serves repeated Marginalia queries from a
+	// store for MarginaliaCacheTTL without spending budget. Optional and
+	// fail-open (see MarginaliaCache).
+	MarginaliaCache  MarginaliaCache
 	Yandex           YandexConfig
 	Retry            fetch.RetryConfig
 	Metrics          *metrics.Registry
@@ -385,11 +390,12 @@ func SearchDirect(ctx context.Context, cfg DirectConfig, query, language string)
 		}},
 		// Wikipedia and Marginalia do not support recency filtering, so skip them
 		// when a time_range is requested to avoid polluting the result set with old
-		// pages.
+		// pages. Marginalia is additionally routed by query intent
+		// (marginaliaSkipReason): news, shopping, local and navigational queries skip it.
 		{cfg.Wikipedia && cfg.TimeRange == "", "wikipedia", func(ctx context.Context) ([]sources.Result, error) {
 			return runWikipedia(ctx, cfg, query, language)
 		}},
-		{cfg.Marginalia && cfg.TimeRange == "", "marginalia", func(ctx context.Context) ([]sources.Result, error) {
+		{cfg.Marginalia && cfg.TimeRange == "" && marginaliaRouteAllows(query, cfg.Metrics), "marginalia", func(ctx context.Context) ([]sources.Result, error) {
 			return runMarginalia(ctx, cfg, query)
 		}},
 		{cfg.Mojeek, "mojeek", func(ctx context.Context) ([]sources.Result, error) {
