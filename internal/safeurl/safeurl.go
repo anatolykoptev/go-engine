@@ -8,8 +8,11 @@
 package safeurl
 
 import (
+	"errors"
 	"net/url"
 	"regexp"
+	"strconv"
+	"strings"
 )
 
 // unparseable is logged in place of a URL that does not parse or has no host,
@@ -23,14 +26,32 @@ func ForLog(raw string) string {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return unparseable
 	}
-	return u.Scheme + "://" + u.Host
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 }
 
 // urlToken matches an absolute URL inside free text, including the %q-quoted
 // one in *url.Error ("Get \"https://host/path\": dial tcp ..."). It stops at
 // whitespace, quotes and angle brackets only: a URL may legally hold ')' or
 // ']', and a token cut short there would leave the rest of the path in the log.
-var urlToken = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>\\` + "`" + `]+`)
+var urlToken = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"\\]+`)
+
+// redactURLErrors rewrites, in msg, the quoted request URL of every *url.Error
+// in err's chain. net/http prints it as %q, and it is a structured field, so
+// it is replaced exactly even when it holds an apostrophe or no scheme (a
+// relative URL), which the text scrub below cannot delimit.
+func redactURLErrors(err error, msg string) string {
+	for e := err; e != nil; {
+		var ue *url.Error
+		if !errors.As(e, &ue) {
+			break
+		}
+		if ue.URL != "" {
+			msg = strings.ReplaceAll(msg, strconv.Quote(ue.URL), strconv.Quote(ForLog(ue.URL)))
+		}
+		e = ue.Err
+	}
+	return msg
+}
 
 // redactedError carries the log-safe text of an error and keeps the original
 // reachable through Unwrap, so errors.Is and errors.As see the real chain.
@@ -51,7 +72,7 @@ func RedactErr(err error) error {
 		return nil
 	}
 	msg := err.Error()
-	safe := urlToken.ReplaceAllStringFunc(msg, ForLog)
+	safe := urlToken.ReplaceAllStringFunc(redactURLErrors(err, msg), ForLog)
 	if safe == msg {
 		return err
 	}
