@@ -15,6 +15,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 )
 
 const goBrowserTimeout = 65 * time.Second
@@ -88,8 +90,7 @@ func (f *Fetcher) fetchViaGoBrowser(ctx context.Context, pageURL string) ([]byte
 	}
 
 	slog.Debug("go-browser fallback ok",
-		slog.String("url", pageURL),
-		slog.String("title", result.Title),
+		slog.String("url", safeurl.ForLog(pageURL)),
 		slog.Int("size", len(result.HTML)))
 
 	return []byte(result.HTML), nil

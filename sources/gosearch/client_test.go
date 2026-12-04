@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/anatolykoptev/go-engine/internal/logcapture"
 )
 
 // rawSearchFixtureSSE wraps a raw_web_search tool response (results array) in an
@@ -162,4 +164,21 @@ func TestWithToken_TrimsWhitespace(t *testing.T) {
 	if got != "Bearer k-1" {
 		t.Errorf("Authorization = %q, want %q", got, "Bearer k-1")
 	}
+}
+
+// TestCheckHealth_FailureLogOmitsURL: the health URL is built from the
+// configured base URL, which can carry a credential; the transport error quotes
+// it and must not reach the log.
+func TestCheckHealth_FailureLogOmitsURL(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	base := srv.URL + "/" + logcapture.KeySentinel + "/search/?count=10"
+	srv.Close()
+	buf := logcapture.Default(t)
+
+	c := NewClient(base, nil)
+	if c.CheckHealth(context.Background()) {
+		t.Fatal("a closed server must not report healthy")
+	}
+
+	logcapture.AssertNoKey(t, buf.String())
 }

@@ -15,6 +15,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 )
 
 const byparrTimeout = 90 * time.Second
@@ -96,7 +98,7 @@ func (f *Fetcher) fetchViaByparr(ctx context.Context, pageURL string) ([]byte, e
 	}
 
 	slog.Debug("byparr fallback ok",
-		slog.String("url", pageURL),
+		slog.String("url", safeurl.ForLog(pageURL)),
 		slog.Int("status", result.Solution.Status),
 		slog.Int("size", len(result.Solution.Response)))
 

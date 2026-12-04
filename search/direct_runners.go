@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/anatolykoptev/go-engine/fetch"
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 	"github.com/anatolykoptev/go-engine/metrics"
 	"github.com/anatolykoptev/go-engine/sources"
 	"github.com/anatolykoptev/go-engine/websearch"
@@ -434,7 +435,7 @@ func runOxDDG(ctx context.Context, cfg DirectConfig, query string) ([]sources.Re
 	u := websearch.DDGHTMLURL(query, websearch.SearchOpts{TimeRange: cfg.TimeRange})
 	html, err := cfg.OxBrowserFetch(ctx, u)
 	if err != nil {
-		slog.Warn("ox escalation ddg: fetch error", slog.Any("error", err))
+		slog.Warn("ox escalation ddg: fetch error", slog.Any("error", safeurl.RedactErr(err)))
 		return nil, "fail"
 	}
 	results, err := websearch.ParseDDGHTML([]byte(html))
@@ -461,7 +462,7 @@ func runOxBrave(ctx context.Context, cfg DirectConfig, query string) ([]sources.
 	u := websearch.BraveSearchURL(query, websearch.SearchOpts{TimeRange: cfg.TimeRange})
 	html, err := cfg.OxBrowserFetch(ctx, u)
 	if err != nil {
-		slog.Warn("ox escalation brave: fetch error", slog.Any("error", err))
+		slog.Warn("ox escalation brave: fetch error", slog.Any("error", safeurl.RedactErr(err)))
 		return nil, "fail"
 	}
 	results, err := websearch.ParseBraveHTML([]byte(html))
@@ -486,7 +487,7 @@ func runOxBing(ctx context.Context, cfg DirectConfig, query string) ([]sources.R
 	u := websearch.BingSearchURL(query, websearch.SearchOpts{TimeRange: cfg.TimeRange})
 	html, err := cfg.OxBrowserFetch(ctx, u)
 	if err != nil {
-		slog.Warn("ox escalation bing: fetch error", slog.Any("error", err))
+		slog.Warn("ox escalation bing: fetch error", slog.Any("error", safeurl.RedactErr(err)))
 		return nil, "fail"
 	}
 	results, err := websearch.ParseBingHTML([]byte(html))

@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"github.com/anatolykoptev/go-kit/svcauth"
+
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 )
 
 const oxBrowserTimeout = 30 * time.Second
@@ -140,7 +142,7 @@ func (f *Fetcher) fetchViaOxBrowserPage(ctx context.Context, pageURL string) (ox
 	}
 
 	slog.Debug("ox-browser fallback ok",
-		slog.String("url", pageURL),
+		slog.String("url", safeurl.ForLog(pageURL)),
 		slog.Bool("cf", result.CFDetect),
 		slog.String("cf_type", result.CFType),
 		slog.Int("elapsed_ms", result.ElapsedMs))

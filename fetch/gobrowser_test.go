@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/anatolykoptev/go-engine/internal/logcapture"
 )
 
 func TestFetchViaGoBrowser_Success(t *testing.T) {
@@ -144,4 +146,25 @@ func TestWithGoBrowserFallback_EmptyURL(t *testing.T) {
 	if f.goBrowserURL != "" {
 		t.Error("empty URL should not set goBrowserURL")
 	}
+}
+
+// TestFetchViaGoBrowser_LogOmitsPageContent: the success log carries the host
+// only. A page title can echo the URL it was loaded from (an error page naming
+// the path), so the title stays out of the log.
+func TestFetchViaGoBrowser_LogOmitsPageContent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(goBrowserRenderResponse{
+			HTML:  "<html>ok</html>",
+			Title: "Not found: " + logcapture.KeyURL("api.example.test"),
+		})
+	}))
+	defer srv.Close()
+	buf := logcapture.Default(t)
+
+	f := New(WithGoBrowserFallback(srv.URL))
+	if _, err := f.fetchViaGoBrowser(context.Background(), logcapture.KeyURL("api.example.test")); err != nil {
+		t.Fatalf("fetchViaGoBrowser: %v", err)
+	}
+
+	logcapture.AssertNoKey(t, buf.String())
 }

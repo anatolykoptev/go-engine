@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 )
 
 // MultiSearch runs multiple ImageEngines in parallel and fuses results via WRR.
@@ -31,12 +33,12 @@ func (ms *MultiSearch) Search(ctx context.Context, query string, max int) []Imag
 			results, err := e.Search(ctx, ms.Doer, query, max)
 			if err != nil && ms.FallbackDoer != nil {
 				slog.Warn("imagesearch: primary failed, trying fallback",
-					"engine", e.Name(), "error", err)
+					"engine", e.Name(), "error", safeurl.RedactErr(err))
 				results, err = e.Search(ctx, ms.FallbackDoer, query, max)
 			}
 			if err != nil {
 				slog.Warn("imagesearch: engine failed",
-					"engine", e.Name(), "error", err)
+					"engine", e.Name(), "error", safeurl.RedactErr(err))
 				return
 			}
 			if len(results) == 0 && ms.FallbackDoer != nil {

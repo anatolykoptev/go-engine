@@ -128,6 +128,8 @@ func searchMarginaliaDirect(ctx context.Context, bc BrowserDoer, query, key stri
 		// logging. The underlying error chain is preserved (via Unwrap) so
 		// errors.Is(err, context.Canceled/DeadlineExceeded) and errors.As for
 		// *ErrRateLimited still hold for upstream classification.
+		// The text still carries the request path and query, so the log sites
+		// (handleSourceError) print it through safeurl.RedactErr as well.
 		return nil, &redactedError{
 			err: err,
 			msg: "marginalia: request failed: " + redactKeyFromString(err.Error(), redactKey),
