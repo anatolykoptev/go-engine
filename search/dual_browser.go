@@ -13,6 +13,7 @@ import (
 	stealth "github.com/anatolykoptev/go-stealth"
 
 	"github.com/anatolykoptev/go-engine/internal/chromehdr"
+	"github.com/anatolykoptev/go-engine/internal/safeurl"
 )
 
 // dualBrowser tries primary BrowserDoer first; on transport error or quota-exhausted
@@ -71,7 +72,7 @@ func (d *dualBrowser) Do(method, url string, headers map[string]string, body io.
 
 	reason := fallbackReason(status, err)
 	d.logger.Warn("dual_browser: primary failed, trying fallback",
-		slog.String("url", url),
+		slog.String("url", safeurl.ForLog(url)),
 		slog.Int("status", status),
 		slog.String("reason", reason),
 		slog.Any("error", err))
@@ -107,8 +108,8 @@ func fallbackReason(status int, err error) string {
 func shouldFallback(status int) bool {
 	switch status {
 	case http.StatusPaymentRequired, // 402: Webshare bandwidth exhausted
-		http.StatusProxyAuthRequired, // 407: proxy auth failed
-		http.StatusBadGateway,        // 502: proxy can't reach target
+		http.StatusProxyAuthRequired,  // 407: proxy auth failed
+		http.StatusBadGateway,         // 502: proxy can't reach target
 		http.StatusServiceUnavailable, // 503: proxy overloaded
 		http.StatusGatewayTimeout:     // 504: proxy upstream timeout
 		return true
