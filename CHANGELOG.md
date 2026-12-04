@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.57.3](https://github.com/anatolykoptev/go-engine/compare/v1.57.2...v1.57.3) (2026-12-04)
+
+
+### Fixed
+
+* **deps:** bump go-kit v0.97.26 and go-stealth v1.32.1 (URL redaction in logged errors) ([#132](https://github.com/anatolykoptev/go-engine/issues/132)) ([68daece](https://github.com/anatolykoptev/go-engine/commit/68daece19b1efb8f1d1bd0e69dc17d8daf1bfd7a))
+
 ## [1.57.2](https://github.com/anatolykoptev/go-engine/compare/v1.57.1...v1.57.2) (2026-12-04)
 
 
