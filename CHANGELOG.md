@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.57.5](https://github.com/anatolykoptev/go-engine/compare/v1.57.4...v1.57.5) (2026-12-04)
+
+
+### Fixed
+
+* **search:** Marginalia must not set Accept-Encoding (gzip decode regression) ([#136](https://github.com/anatolykoptev/go-engine/issues/136)) ([0c8c679](https://github.com/anatolykoptev/go-engine/commit/0c8c679bfc3af7cb20e7690562157adea58da0cf))
+
 ## [1.57.4](https://github.com/anatolykoptev/go-engine/compare/v1.57.3...v1.57.4) (2026-12-04)
 
 
