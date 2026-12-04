@@ -390,12 +390,12 @@ func SearchDirect(ctx context.Context, cfg DirectConfig, query, language string)
 		}},
 		// Wikipedia and Marginalia do not support recency filtering, so skip them
 		// when a time_range is requested to avoid polluting the result set with old
-		// pages. Marginalia is additionally routed by query intent
-		// (marginaliaSkipReason): news, shopping, local and navigational queries skip it.
+		// pages. Marginalia is additionally routed through its queryclass descriptor:
+		// news, shopping, local and navigational queries skip it.
 		{cfg.Wikipedia && cfg.TimeRange == "", "wikipedia", func(ctx context.Context) ([]sources.Result, error) {
 			return runWikipedia(ctx, cfg, query, language)
 		}},
-		{cfg.Marginalia && cfg.TimeRange == "" && marginaliaRouteAllows(query, cfg.Metrics), "marginalia", func(ctx context.Context) ([]sources.Result, error) {
+		{cfg.Marginalia && cfg.TimeRange == "" && marginaliaRouteAllows(ctx, query, cfg.Metrics), "marginalia", func(ctx context.Context) ([]sources.Result, error) {
 			return runMarginalia(ctx, cfg, query)
 		}},
 		{cfg.Mojeek, "mojeek", func(ctx context.Context) ([]sources.Result, error) {

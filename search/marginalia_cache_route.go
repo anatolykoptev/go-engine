@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	kitmetrics "github.com/anatolykoptev/go-kit/metrics"
 
 	"github.com/anatolykoptev/go-engine/metrics"
+	"github.com/anatolykoptev/go-engine/queryclass"
 	"github.com/anatolykoptev/go-engine/sources"
 )
 
@@ -33,8 +33,8 @@ type MarginaliaCache interface {
 }
 
 // metricMarginaliaRoutedSkip counts queries kept away from Marginalia by the
-// routing rule, labelled by the rule that fired (reason=news|shopping|local|
-// navigational).
+// routing decision, labelled by the avoided tag that fired
+// (reason=news|shopping|local|navigational).
 const metricMarginaliaRoutedSkip = "marginalia_routed_skip"
 
 // marginaliaCacheKey builds the cache key from the normalised query (lowercase,
@@ -53,14 +53,14 @@ func marginaliaCacheGet(ctx context.Context, c MarginaliaCache, key string, m *m
 		var res []sources.Result
 		if err := json.Unmarshal(raw, &res); err == nil && len(res) > 0 {
 			if m != nil {
-				m.Incr(metricMarginaliaCacheHits)
+				m.Incr(MetricMarginaliaCacheHits)
 			}
 			return res, true
 		}
 		slog.Warn("marginalia: undecodable cache entry, treating as miss")
 	}
 	if m != nil {
-		m.Incr(metricMarginaliaCacheMisses)
+		m.Incr(MetricMarginaliaCacheMisses)
 	}
 	return nil, false
 }
@@ -80,149 +80,44 @@ func marginaliaCacheSet(ctx context.Context, c MarginaliaCache, key string, res 
 	c.Set(ctx, key, raw, MarginaliaCacheTTL)
 }
 
-// marginaliaSkipRule is one skip class. A query matches when it holds any
-// strong signal (whole token, token prefix or whole-token phrase), or enough
-// weak signals: words that also occur in technical queries ("latest rust
-// features", "deals with errors in go", "oauth login flow") and so count only
-// when the query is at most weakMaxTokens long or holds two distinct weak words.
-type marginaliaSkipRule struct {
-	reason   string
-	tokens   []string
-	prefixes []string
-	phrases  []string
-	weak     []string
-}
+// marginaliaSourceID is the queryclass descriptor ID for the Marginalia leg.
+const marginaliaSourceID = "marginalia"
 
-// weakMaxTokens is the longest query a single weak word can skip on its own.
-const weakMaxTokens = 2
-
-// marginaliaSkipRules is checked in order; the first match wins.
-var marginaliaSkipRules = []marginaliaSkipRule{
+// directSourceDescriptors is the queryclass registry used by the direct
+// fan-out. Marginalia is a default leg except for the intents its
+// independent-web index cannot serve. Avoids keeps the pre-queryclass
+// first-match order so a query carrying several avoided intents keeps the same
+// marginalia_routed_skip reason.
+var directSourceDescriptors = []queryclass.Descriptor{
 	{
-		reason:  "navigational",
-		phrases: []string{"official site", "sign in"},
-		weak:    []string{"login"},
+		ID: marginaliaSourceID,
+		Avoids: []queryclass.Tag{
+			queryclass.TagNavigational,
+			queryclass.TagNews,
+			queryclass.TagShopping,
+			queryclass.TagLocal,
+		},
+		Default: true,
 	},
-	{
-		reason:   "news",
-		tokens:   []string{"сегодня", "погода"},
-		prefixes: []string{"новост"},
-		weak:     []string{"news", "breaking", "latest", "today", "weather"},
-	},
-	{
-		reason:  "shopping",
-		tokens:  []string{"купить", "скидки", "промокод"},
-		phrases: []string{"where to buy", "for sale"},
-		weak:    []string{"buy", "cheap", "deals", "discount", "coupon", "sale", "shop"},
-	},
-	{
-		reason:  "local",
-		tokens:  []string{"nearby", "directions", "рядом"},
-		phrases: []string{"near me", "opening hours"},
-	},
-}
-
-// commonTLDs backs the bare-domain navigational check ("github.com"): a
-// dotted single token is a site name only when its last label is a real TLD,
-// so file names like "main.go" and library names like "socket.io" stay
-// searchable. io, net, ai, dev and app are left out: too many libraries and
-// tools are named that way.
-var commonTLDs = map[string]struct{}{
-	"com": {}, "org": {}, "ru": {}, "co": {}, "edu": {}, "gov": {}, "info": {}, "me": {}, "tv": {}, "xyz": {},
-}
-
-func isWordSep(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
-
-// isSiteName reports a URL, a www. host or a bare "name.tld" query.
-func isSiteName(q string) bool {
-	if strings.Contains(q, "://") || strings.Contains(q, "www.") {
-		return true
-	}
-	f := strings.Fields(q)
-	if len(f) != 1 {
-		return false
-	}
-	i := strings.LastIndex(f[0], ".")
-	if i <= 0 {
-		return false
-	}
-	_, ok := commonTLDs[f[0][i+1:]]
-	return ok
-}
-
-// matches reports whether the tokenised query satisfies the rule. Phrases match
-// whole-token sequences, so "sign in" does not fire on "design in rust".
-func (r marginaliaSkipRule) matches(tokens []string) bool {
-	set := make(map[string]struct{}, len(tokens))
-	for _, t := range tokens {
-		set[t] = struct{}{}
-	}
-	for _, w := range r.tokens {
-		if _, ok := set[w]; ok {
-			return true
-		}
-	}
-	weakHits := 0
-	for _, w := range r.weak {
-		if _, ok := set[w]; ok {
-			weakHits++
-		}
-	}
-	if weakHits >= 2 || (weakHits == 1 && len(tokens) <= weakMaxTokens) {
-		return true
-	}
-	for _, t := range tokens {
-		for _, p := range r.prefixes {
-			if strings.HasPrefix(t, p) {
-				return true
-			}
-		}
-	}
-	padded := " " + strings.Join(tokens, " ") + " "
-	for _, p := range r.phrases {
-		if strings.Contains(padded, " "+strings.Join(strings.FieldsFunc(p, isWordSep), " ")+" ") {
-			return true
-		}
-	}
-	return false
-}
-
-// marginaliaSkipReason decides, from the query alone, whether Marginalia adds
-// value. It indexes independent web, blogs, docs, technical and long-tail
-// pages; it is the wrong source for news/fresh, shopping/product, local/maps
-// and navigational queries, so those return the rule name that fires ("" =
-// call Marginalia).
-//
-// Deliberately minimal and kept in this one place: the planned universal
-// query classifier (query -> tags, sources attached to tags) is meant to
-// replace marginaliaSkipReason. The existing classifiers do not cover these
-// intents (text.DetectQueryType shapes the answer format, DetectQueryDomain
-// routes technical sources), and the keywords here avoid theirs. The freshness
-// signal that exists, DirectConfig.TimeRange, is honoured separately in
-// SearchDirect. Pure string matching on whole tokens, no IO.
-func marginaliaSkipReason(query string) string {
-	q := strings.ToLower(query)
-	if isSiteName(q) {
-		return "navigational"
-	}
-	tokens := strings.FieldsFunc(q, isWordSep)
-	for _, r := range marginaliaSkipRules {
-		if r.matches(tokens) {
-			return r.reason
-		}
-	}
-	return ""
 }
 
 // marginaliaRouteAllows reports whether Marginalia should run for query and
-// counts a skip under its rule name.
-func marginaliaRouteAllows(query string, m *metrics.Registry) bool {
-	reason := marginaliaSkipReason(query)
-	if reason == "" {
-		return true
+// counts a skip under the avoided queryclass tag. A classification already in
+// ctx wins; a standalone caller gets the rules-only classifier (no embedder).
+func marginaliaRouteAllows(ctx context.Context, query string, m *metrics.Registry) bool {
+	r, ok := queryclass.FromContext(ctx)
+	if !ok {
+		r = queryclass.Classify(ctx, queryclass.Query{Text: query})
 	}
-	if m != nil {
-		m.Incr(kitmetrics.Label(metricMarginaliaRoutedSkip, "reason", reason))
+	_, skipped := queryclass.Select(directSourceDescriptors, r)
+	for _, skip := range skipped {
+		if skip.ID != marginaliaSourceID {
+			continue
+		}
+		if m != nil {
+			m.Incr(kitmetrics.Label(metricMarginaliaRoutedSkip, "reason", skip.Reason))
+		}
+		return false
 	}
-	return false
+	return true
 }

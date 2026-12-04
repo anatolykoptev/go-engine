@@ -26,10 +26,12 @@ import (
 const (
 	metricMarginaliaRequests = "marginalia_requests"
 
-	// Cache outcome counters: hit = served from the cache with no budget spent,
-	// miss = fell through to the budget gate and the upstream request.
-	metricMarginaliaCacheHits   = "marginalia_cache_hits"
-	metricMarginaliaCacheMisses = "marginalia_cache_misses"
+	// MetricMarginaliaCacheHits counts cached Marginalia responses served with
+	// no budget spent and no upstream request.
+	MetricMarginaliaCacheHits = "marginalia_cache_hits"
+	// MetricMarginaliaCacheMisses counts cache misses that fell through to the
+	// budget gate and the upstream request.
+	MetricMarginaliaCacheMisses = "marginalia_cache_misses"
 	marginaliaDirectScore       = 1.0
 
 	// DefaultMarginaliaDailyBudget is the default per-calendar-day query cap

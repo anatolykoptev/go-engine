@@ -81,10 +81,10 @@ func TestRunMarginalia_CacheHitSpendsNoBudgetNoRequest(t *testing.T) {
 	if got := budget.n.Load(); got != 1 {
 		t.Errorf("budget Acquire count = %d, want 1", got)
 	}
-	if got := m.Value(metricMarginaliaCacheHits); got != 1 {
+	if got := m.Value(MetricMarginaliaCacheHits); got != 1 {
 		t.Errorf("cache hits = %d, want 1", got)
 	}
-	if got := m.Value(metricMarginaliaCacheMisses); got != 1 {
+	if got := m.Value(MetricMarginaliaCacheMisses); got != 1 {
 		t.Errorf("cache misses = %d, want 1", got)
 	}
 	if cache.ttl != 24*time.Hour {
@@ -152,40 +152,5 @@ func TestSearchDirect_RoutesMarginaliaByIntent(t *testing.T) {
 				t.Errorf("upstream requests for %q = %d, want %d", tc.query, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestMarginaliaSkipReason(t *testing.T) {
-	cases := map[string]string{
-		"rust async runtime internals":     "",
-		"indieweb blog about zettelkasten": "",
-		"свежие новости":                   "news",
-		"weather paris":                    "news",
-		"news":                             "news",
-		"latest ai news today":             "news",
-		// Weak words inside technical queries must still reach Marginalia.
-		"latest rust features":    "",
-		"async rust today":        "",
-		"hacker news algorithm":   "",
-		"weather station arduino": "",
-		"buy vs build":            "",
-		"sale of goods act":       "",
-		"deals with errors in go": "",
-		"oauth login flow":        "",
-		"socket.io":               "",
-		"vite.dev":                "",
-		"cheap flights deals":     "shopping",
-		"купить ноутбук":          "shopping",
-		"restaurants nearby":      "local",
-		"кафе рядом":              "local",
-		"https://example.com/a":   "navigational",
-		"youtube login":           "navigational",
-		"news.ycombinator.com":    "navigational",
-		"sqlite3.h header":        "",
-	}
-	for q, want := range cases {
-		if got := marginaliaSkipReason(q); got != want {
-			t.Errorf("marginaliaSkipReason(%q) = %q, want %q", q, got, want)
-		}
 	}
 }
