@@ -1,6 +1,7 @@
 package search
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
 	"go/ast"
@@ -476,5 +477,45 @@ func TestMarginaliaDirectDoer_NoProxyNoRedirect(t *testing.T) {
 	}
 	if d := newMarginaliaDoer(); d.Client.CheckRedirect == nil {
 		t.Fatal("SSRF-guarded client dropped CheckRedirect")
+	}
+}
+
+// TestRunMarginalia_DecodesGzipFromRealServer mimics api.marginalia.nu: it
+// answers gzip with Content-Encoding: gzip only when the client asked for it.
+// With an explicit Accept-Encoding from the Chrome header set, Go's transport
+// stops decompressing transparently and the raw gzip bytes reach the JSON
+// decoder ("invalid character '\x1f'"). The Marginalia request must therefore
+// not set Accept-Encoding itself.
+//
+// RED-ON-REVERT: remove the accept-encoding deletion in searchMarginaliaDirect
+// -> the doer sends the Chrome Accept-Encoding -> the body stays gzipped ->
+// json decode fails -> the test fails.
+func TestRunMarginalia_DecodesGzipFromRealServer(t *testing.T) {
+	const body = `{"license":"CC","results":[{"url":"https://example.com","title":"T","description":"D"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		zw := gzip.NewWriter(w)
+		_, _ = zw.Write([]byte(body))
+		_ = zw.Close()
+	}))
+	defer srv.Close()
+	old := marginaliaAPIBase
+	marginaliaAPIBase = srv.URL + "/"
+	defer func() { marginaliaAPIBase = old }()
+
+	cfg := DirectConfig{
+		MarginaliaDoer:   &HTTPDoer{Client: srv.Client()},
+		MarginaliaBudget: NewMarginaliaBudget(10, nil),
+	}
+	res, err := runMarginalia(context.Background(), cfg, "golang")
+	if err != nil {
+		t.Fatalf("runMarginalia: %v", err)
+	}
+	if len(res) != 1 || res[0].URL != "https://example.com" {
+		t.Fatalf("results = %+v, want one example.com result", res)
 	}
 }
