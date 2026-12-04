@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.57.4](https://github.com/anatolykoptev/go-engine/compare/v1.57.3...v1.57.4) (2026-12-04)
+
+
+### Fixed
+
+* **search:** Marginalia single-attempt on direct client; export budget constants ([#134](https://github.com/anatolykoptev/go-engine/issues/134)) ([c2e986d](https://github.com/anatolykoptev/go-engine/commit/c2e986d40edd0d089cf4373ab50211bf15190ac6))
+
 ## [1.57.3](https://github.com/anatolykoptev/go-engine/compare/v1.57.2...v1.57.3) (2026-12-04)
 
 
