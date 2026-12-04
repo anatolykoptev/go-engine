@@ -74,6 +74,13 @@ type DirectConfig struct {
 	// and never logged or included in an error.
 	MarginaliaKey string
 
+	// MarginaliaDoer, when non-nil, overrides the doer used for Marginalia.
+	// Default (nil) is a direct, SSRF-guarded http client: single attempt, no
+	// proxy, no fallback replay. Never set it to a retrying or proxy-backed
+	// client — one budget Acquire must equal one upstream request, and the key
+	// must not travel through a proxy. Exists for tests.
+	MarginaliaDoer BrowserDoer
+
 	// MarginaliaBudget, when non-nil, caps Marginalia queries per UTC calendar
 	// day before the request is issued; an exhausted budget sheds load
 	// promptly with ErrMarginaliaQuotaExhausted instead of issuing the call.
@@ -81,7 +88,7 @@ type DirectConfig struct {
 	// inject a restart-surviving Redis-backed gate (same shape as
 	// internal/engine/brave_api_cap.go, but UTC calendar day, not monthly TTL —
 	// see the MarginaliaBudgetGate doc). When nil, runMarginalia falls back to
-	// a package-level default in-memory budget (limit = 80) so the courtesy
+	// a package-level default in-memory budget (limit = DefaultMarginaliaDailyBudget) so the courtesy
 	// quota is still protected; wire NewMarginaliaBudget with the consumer's
 	// *metrics.Registry to also publish the remaining-budget gauge.
 	MarginaliaBudget MarginaliaBudgetGate

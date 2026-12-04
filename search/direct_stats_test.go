@@ -326,7 +326,7 @@ func TestSearchDirect_MarginaliaShedDoesNotTripDegradedMode(t *testing.T) {
 	m := metrics.New()
 	budget := NewMarginaliaBudget(0, m) // 0 → default limit, but we exhaust it
 	// Exhaust the budget so the next call sheds.
-	for i := 0; i < defaultMarginaliaDailyBudget; i++ {
+	for i := 0; i < DefaultMarginaliaDailyBudget; i++ {
 		if !budget.Acquire() {
 			t.Fatalf("setup: budget.Acquire returned false before limit reached (i=%d)", i)
 		}

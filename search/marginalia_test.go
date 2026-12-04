@@ -8,8 +8,10 @@ import (
 	"go/token"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,7 +188,7 @@ func TestRunMarginalia_BudgetSheds(t *testing.T) {
 	bc := &stubDoer{status: 200, body: `{"results":[]}`}
 
 	// First call consumes the single allowed query.
-	cfg := DirectConfig{Browser: bc, MarginaliaBudget: budget, Metrics: m}
+	cfg := DirectConfig{MarginaliaDoer: bc, MarginaliaBudget: budget, Metrics: m}
 	if _, err := runMarginalia(context.Background(), cfg, "golang"); err != nil {
 		t.Fatalf("first call: unexpected error: %v", err)
 	}
@@ -222,15 +224,15 @@ func TestRunMarginalia_BudgetMetric(t *testing.T) {
 	m := metrics.New()
 	budget := NewMarginaliaBudget(3, m)
 	bc := &stubDoer{status: 200, body: `{"results":[]}`}
-	cfg := DirectConfig{Browser: bc, MarginaliaBudget: budget, Metrics: m}
+	cfg := DirectConfig{MarginaliaDoer: bc, MarginaliaBudget: budget, Metrics: m}
 
-	if got := m.Gauge(metricMarginaliaBudgetRemaining).Value(); got != 3 {
+	if got := m.Gauge(MetricMarginaliaBudgetRemaining).Value(); got != 3 {
 		t.Fatalf("initial remaining: got %v, want 3", got)
 	}
 	if _, err := runMarginalia(context.Background(), cfg, "golang"); err != nil {
 		t.Fatalf("first call: %v", err)
 	}
-	if got := m.Gauge(metricMarginaliaBudgetRemaining).Value(); got != 2 {
+	if got := m.Gauge(MetricMarginaliaBudgetRemaining).Value(); got != 2 {
 		t.Errorf("after 1 consume: remaining got %v, want 2", got)
 	}
 	if _, err := runMarginalia(context.Background(), cfg, "golang"); err != nil {
@@ -239,14 +241,14 @@ func TestRunMarginalia_BudgetMetric(t *testing.T) {
 	if _, err := runMarginalia(context.Background(), cfg, "golang"); err != nil {
 		t.Fatalf("third call: %v", err)
 	}
-	if got := m.Gauge(metricMarginaliaBudgetRemaining).Value(); got != 0 {
+	if got := m.Gauge(MetricMarginaliaBudgetRemaining).Value(); got != 0 {
 		t.Errorf("after 3 consumes: remaining got %v, want 0", got)
 	}
 	// 4th call sheds; remaining stays 0.
 	if _, err := runMarginalia(context.Background(), cfg, "golang"); !errors.Is(err, ErrMarginaliaQuotaExhausted) {
 		t.Fatalf("fourth call: expected ErrMarginaliaQuotaExhausted, got %v", err)
 	}
-	if got := m.Gauge(metricMarginaliaBudgetRemaining).Value(); got != 0 {
+	if got := m.Gauge(MetricMarginaliaBudgetRemaining).Value(); got != 0 {
 		t.Errorf("after shed: remaining got %v, want 0", got)
 	}
 }
@@ -392,5 +394,61 @@ func TestMarginalia_HTTPCallerNotExported(t *testing.T) {
 			}
 			return
 		}
+	}
+}
+
+// TestRunMarginalia_SingleUpstreamRequestPerAcquire asserts one budget Acquire
+// equals exactly one upstream request on a failing upstream. cfg.Browser is a
+// dual (primary + fallback) doer, the production shape that replays blocked or
+// gateway-failed requests; runMarginalia must not route through it.
+//
+// RED-ON-REVERT: change runMarginalia back to pass cfg.Browser to
+// searchMarginaliaDirect -> the dual doer replays 502/503/504 on its fallback
+// -> the server sees 2 requests -> the == 1 assertion fails.
+func TestRunMarginalia_SingleUpstreamRequestPerAcquire(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(status)
+			}))
+			defer srv.Close()
+			old := marginaliaAPIBase
+			marginaliaAPIBase = srv.URL + "/"
+			defer func() { marginaliaAPIBase = old }()
+
+			plain := &HTTPDoer{Client: srv.Client()}
+			cfg := DirectConfig{
+				Browser:          newDualBrowser(plain, plain),
+				MarginaliaDoer:   plain,
+				MarginaliaBudget: NewMarginaliaBudget(10, nil),
+			}
+			if _, err := runMarginalia(context.Background(), cfg, "golang"); err == nil {
+				t.Fatal("expected an error from a failing upstream")
+			}
+			if got := hits.Load(); got != 1 {
+				t.Fatalf("upstream requests per Acquire: got %d, want 1", got)
+			}
+		})
+	}
+}
+
+// TestRunMarginalia_DefaultDoerIsDirect asserts that with no doer configured
+// runMarginalia uses the package direct doer, not cfg.Browser (which may be
+// proxy-backed and would carry the key through the proxy).
+func TestRunMarginalia_DefaultDoerIsDirect(t *testing.T) {
+	proxied := &stubDoer{status: 200, body: `{"results":[]}`}
+	direct := &stubDoer{status: 200, body: `{"results":[]}`}
+	old := marginaliaDirectDoer
+	marginaliaDirectDoer = direct
+	defer func() { marginaliaDirectDoer = old }()
+
+	cfg := DirectConfig{Browser: proxied, MarginaliaBudget: NewMarginaliaBudget(10, nil)}
+	if _, err := runMarginalia(context.Background(), cfg, "golang"); err != nil {
+		t.Fatalf("runMarginalia: %v", err)
+	}
+	if proxied.called != 0 || direct.called != 1 {
+		t.Fatalf("browser calls: cfg.Browser=%d direct=%d, want 0 and 1", proxied.called, direct.called)
 	}
 }
