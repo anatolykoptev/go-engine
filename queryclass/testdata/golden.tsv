@@ -1,0 +1,244 @@
+# query<TAB>expected tags (comma separated, order-insensitive; empty = general). Synthetic only.
+wordpress custom post type tutorial	code.wordpress
+how to use wp_query with meta_query	code.wordpress
+add_action init hook not firing	code.wordpress
+gutenberg block registration api	code.wordpress
+woocommerce checkout field customization	code.wordpress
+register_post_type supports thumbnail	code.wordpress
+wp-cli search-replace multisite	code.wordpress
+wp rest api authentication nonce	code.wordpress
+the_content filter priority	code.wordpress
+shortcode attributes default values	code.wordpress
+get_post_meta returns empty array	code.wordpress
+wp_enqueue_script in footer	code.wordpress
+как добавить shortcode в wordpress	code.wordpress
+woocommerce product variations api	code.wordpress
+have_posts loop pagination	code.wordpress
+claude code hooks configuration	code.claude
+claude code plugin marketplace	code.claude
+pretooluse hook exit code	code.claude
+posttooluse hook matcher	code.claude
+claude md memory file best practices	code.claude
+anthropic plugins directory	code.claude
+claude skills folder structure	code.claude
+claude commands slash custom	code.claude
+knowledge-work-plugins repository	code.claude
+как настроить claude code hooks	code.claude
+library for parsing rss feeds in go	code.repo
+package for rate limiting python	code.repo
+github repo for pdf text extraction	code.repo
+find repo that converts markdown to docx	code.repo
+recommend library for websocket client	code.repo
+best library for date handling	code.repo
+suggest package for retry logic	code.repo
+npm package for qr codes	code.repo
+go module for sqlite migrations	code.repo
+crate for async channels	code.repo
+alternatives to postman	code.repo
+найди репо с примерами grpc	code.repo
+альтернативы docker compose	code.repo,code.libdocs
+huggingface speech recognition model	code.model
+hugging face datasets for ner	code.model
+hf model for summarization	code.model
+best model for code completion	code.model
+gguf model for 16gb ram	code.model
+quantized model for raspberry pi	code.model
+local llm for coding offline	code.model
+open source model for ocr	code.model
+vision model for chart reading	code.model
+найди модель для распознавания речи	code.model
+лучшую модель для эмбеддингов	code.model
+hub model downloads trending	code.model
+model for text classification small	code.model
+react useeffect cleanup function	code.libdocs
+next.js app router caching	code.libdocs
+tailwind dark mode config	code.libdocs
+svelte stores subscribe	code.libdocs
+prisma migrate deploy	code.libdocs
+vitest mock timers	code.libdocs
+docker compose healthcheck	code.libdocs
+kubernetes ingress tls	code.libdocs
+redis stream consumer groups	code.libdocs
+fastapi dependency injection	code.libdocs
+django orm select_related	code.libdocs
+pytorch dataloader num_workers	code.libdocs
+tokio spawn blocking	code.libdocs
+gin middleware go example	code.libdocs
+echo framework go cors	code.libdocs
+stripe webhook signature verification	code.libdocs
+graphql subscriptions apollo	code.libdocs
+как настроить redis sentinel	code.libdocs
+terraform backend s3 locking	code.libdocs
+zod schema refine async	code.libdocs
+nasdaq futures premarket	finance
+dividend aristocrats list	finance
+etf expense ratio comparison	finance
+bitcoin halving price impact	finance
+stock price of apple	finance
+exchange rate usd eur	finance
+курс доллара к рублю	finance
+акции газпрома дивиденды	finance
+облигации офз доходность	finance
+ключевая ставка цб прогноз	finance
+forex trading strategies beginners	finance
+s&p 500 index composition	finance
+interest rates mortgage forecast	finance
+как купить акции через брокера	finance,shopping
+курс валют на завтра	finance
+куда сходить в петербурге	spb
+санкт-петербург афиша выходные	spb
+spb coworking spaces	spb
+st petersburg white nights guide	spb
+питер кафе с завтраками	spb
+разводка мостов петербург расписание	spb
+музеи спб бесплатные дни	spb
+петербургское метро схема	spb
+best restaurants in saint petersburg russia	spb
+афиша питера на неделю	spb
+arxiv transformers attention survey	academic
+pubmed meta analysis vitamin d	academic
+doi lookup crossref	academic
+preprint server biology	academic
+google scholar citation export	academic
+peer reviewed sources on remote work	academic
+systematic review sleep deprivation	academic
+literature review methodology	academic
+диссертация по экономике скачать	academic
+thesis defense preparation tips research paper	academic
+papers on diffusion models journal	academic
+reddit best budget headphones	social
+subreddit for woodworking	social
+twitter thread on rust	social
+tweet about openai	social
+instagram reels ideas	social
+tiktok algorithm explained	social
+youtube channel growth tips	social
+ютуб монтаж для начинающих	social
+что пишут в твиттере про биткоин	social,finance
+инстаграм алгоритм ленты	social
+свежие новости	news
+новости сегодня	news
+погода в москве	news
+latest ai news today	news
+breaking news election	news
+weather paris	news
+news	news
+today weather tokyo	news
+новости технологий	news
+погода	news
+купить ноутбук	shopping
+cheap flights deals	shopping
+скидки на электронику	shopping
+промокод озон	shopping
+where to buy espresso machine	shopping
+buy cheap headphones	shopping
+coupon discount	shopping
+iphone for sale	shopping
+промокод на пиццу	shopping
+shop deals	shopping
+github.com	navigational
+youtube login	navigational,social
+news.ycombinator.com	navigational
+https://example.com/a	navigational
+www.python.org	navigational
+wikipedia.org	navigational
+official site of spotify	navigational
+sign in to gmail	navigational
+mail.ru	navigational
+login facebook	navigational
+coffee near me	local
+restaurants nearby	local
+кафе рядом	local
+directions to airport	local
+pharmacy opening hours	local
+аптека рядом	local
+gym opening hours downtown	local
+gas station near me	local
+rust ownership site:doc.rust-lang.org	site-restricted
+site:reddit.com best keyboard	site-restricted,social
+crdt site:arxiv.org	site-restricted,academic
+reaction time test	
+payment methods in europe	
+astronomy photos	
+bunny cake recipe	
+fast fiber internet price	
+rust async runtime internals	
+indieweb blog about zettelkasten	
+latest rust features	
+async rust today	
+hacker news algorithm	
+weather station arduino	
+buy vs build	
+sale of goods act	
+deals with errors in go	
+oauth login flow	
+sqlite3.h header	
+main.go build tags	
+design in rust	
+history of the roman empire	
+how photosynthesis works	
+переговоры о сделке	
+рецепт борща	
+как варить кофе	
+эхо в горах	
+compound interest formula explained	
+sleep hygiene tips	
+best way to learn piano	
+quantum entanglement explained simply	
+origin of the word salary	
+что такое энтропия	
+bread dough hydration ratio	
+marathon training plan 12 weeks	
+wine pairing with salmon	
+экзамен по физике подготовка	
+beach volleyball rules	
+ent family tree meaning	
+bun in the oven idiom	
+express yourself lyrics	
+remix culture essay	
+apollo 11 moon landing timeline	
+cobra snake habitat	
+radix sort complexity explained	
+flask of chemistry lab glass	
+viper snake venom	
+koa tree hawaii	
+питер пэн	
+питер паркер фильм	
+акции магазина	
+биржа труда	
+биржа фриланса	
+курс python	
+курс английского языка	
+новостройка	
+новостройка в москве	
+celery soup recipe	
+gatsby summary	
+pandas at the zoo	
+playwright shakespeare	
+how to react to criticism	
+angular momentum	
+stripe pattern shirt	
+jest meaning	
+cypress hill	
+mongoose snake	
+amazon echo api	
+express delivery docs	
+fiber optic cable install	
+vitamin d3 dosage	
+chocolate drizzle recipe	
+gin binding validation	code.libdocs
+cobra subcommands	code.libdocs
+viper config	code.libdocs
+gin vs echo	code.libdocs
+pandas dataframe merge	code.libdocs
+celery worker retry	code.libdocs
+stripe checkout session	code.libdocs
+jest mock modules	code.libdocs
+d3 scales axis	code.libdocs
+playwright locator timeout	code.libdocs
+angular component input	code.libdocs
+куда сходить в питере	spb
+в питере выходные	spb
+акции сбербанка котировки	finance
+фондовая биржа торги	finance
+курс usd на завтра	finance

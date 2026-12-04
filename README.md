@@ -23,6 +23,7 @@ go get github.com/anatolykoptev/go-engine
 | `llm` | OpenAI-compatible chat client with retry, API key and endpoint fallback, cooldowns and fact-quote verification |
 | `metrics` | Atomic counter registry with Prometheus-compatible export (delegates to go-kit) |
 | `pipeline` | Parallel fetch and search-output formatting for search-to-LLM pipelines |
+| `queryclass` | Query classifier: answer format, domain and intent tags (whole-token, ru + en), freshness, language, and tag-driven source selection via source descriptors; optional embedding layer behind an `Embedder` interface |
 | `search` | Direct fan-out over web engines with pacing, per-source timeouts, block cache, result fusion (WRR) and dedup |
 | `sources` | Source integrations and API client primitives (HN, YouTube, GitHub URLs, Context7, Hugging Face, go-search MCP client) |
 | `text` | Chunker, BM25 filter, token estimator and query classification |
