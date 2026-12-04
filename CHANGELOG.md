@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.58.0](https://github.com/anatolykoptev/go-engine/compare/v1.57.5...v1.58.0) (2026-12-04)
+
+
+### Added
+
+* **search:** Marginalia 1000/day, 24h response cache, intent routing ([#138](https://github.com/anatolykoptev/go-engine/issues/138)) ([734ceab](https://github.com/anatolykoptev/go-engine/commit/734ceab6125f81d6728997cd3a5eaab89ee91ca8))
+
 ## [1.57.5](https://github.com/anatolykoptev/go-engine/compare/v1.57.4...v1.57.5) (2026-12-04)
 
 
