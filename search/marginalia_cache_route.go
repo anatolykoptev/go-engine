@@ -80,31 +80,40 @@ func marginaliaCacheSet(ctx context.Context, c MarginaliaCache, key string, res 
 	c.Set(ctx, key, raw, MarginaliaCacheTTL)
 }
 
-// marginaliaSkipRule is one skip class: the query matches when it holds any of
-// the whole tokens, any token starting with a prefix, or any whole-token phrase.
+// marginaliaSkipRule is one skip class. A query matches when it holds any
+// strong signal (whole token, token prefix or whole-token phrase), or enough
+// weak signals: words that also occur in technical queries ("latest rust
+// features", "deals with errors in go", "oauth login flow") and so count only
+// when the query is at most weakMaxTokens long or holds two distinct weak words.
 type marginaliaSkipRule struct {
 	reason   string
 	tokens   []string
 	prefixes []string
 	phrases  []string
+	weak     []string
 }
+
+// weakMaxTokens is the longest query a single weak word can skip on its own.
+const weakMaxTokens = 2
 
 // marginaliaSkipRules is checked in order; the first match wins.
 var marginaliaSkipRules = []marginaliaSkipRule{
 	{
 		reason:  "navigational",
-		tokens:  []string{"login"},
 		phrases: []string{"official site", "sign in"},
+		weak:    []string{"login"},
 	},
 	{
 		reason:   "news",
-		tokens:   []string{"news", "breaking", "latest", "today", "weather", "сегодня", "погода"},
+		tokens:   []string{"сегодня", "погода"},
 		prefixes: []string{"новост"},
+		weak:     []string{"news", "breaking", "latest", "today", "weather"},
 	},
 	{
 		reason:  "shopping",
-		tokens:  []string{"buy", "cheap", "deals", "discount", "coupon", "sale", "shop", "купить", "скидки", "промокод"},
+		tokens:  []string{"купить", "скидки", "промокод"},
 		phrases: []string{"where to buy", "for sale"},
+		weak:    []string{"buy", "cheap", "deals", "discount", "coupon", "sale", "shop"},
 	},
 	{
 		reason:  "local",
@@ -115,10 +124,11 @@ var marginaliaSkipRules = []marginaliaSkipRule{
 
 // commonTLDs backs the bare-domain navigational check ("github.com"): a
 // dotted single token is a site name only when its last label is a real TLD,
-// so file names like "main.go" or "sqlite3.h" stay searchable.
+// so file names like "main.go" and library names like "socket.io" stay
+// searchable. io, net, ai, dev and app are left out: too many libraries and
+// tools are named that way.
 var commonTLDs = map[string]struct{}{
-	"com": {}, "org": {}, "net": {}, "io": {}, "dev": {}, "ru": {}, "co": {}, "app": {},
-	"ai": {}, "edu": {}, "gov": {}, "info": {}, "me": {}, "tv": {}, "xyz": {},
+	"com": {}, "org": {}, "ru": {}, "co": {}, "edu": {}, "gov": {}, "info": {}, "me": {}, "tv": {}, "xyz": {},
 }
 
 func isWordSep(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
@@ -151,6 +161,15 @@ func (r marginaliaSkipRule) matches(tokens []string) bool {
 		if _, ok := set[w]; ok {
 			return true
 		}
+	}
+	weakHits := 0
+	for _, w := range r.weak {
+		if _, ok := set[w]; ok {
+			weakHits++
+		}
+	}
+	if weakHits >= 2 || (weakHits == 1 && len(tokens) <= weakMaxTokens) {
+		return true
 	}
 	for _, t := range tokens {
 		for _, p := range r.prefixes {
