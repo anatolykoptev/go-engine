@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.59.0](https://github.com/anatolykoptev/go-engine/compare/v1.58.0...v1.59.0) (2026-12-04)
+
+
+### Added
+
+* **queryclass:** universal query classifier (library only) ([#141](https://github.com/anatolykoptev/go-engine/issues/141)) ([82b1f5e](https://github.com/anatolykoptev/go-engine/commit/82b1f5e3c5472153a1834caa33e960ef8756a3dd))
+
 ## [1.58.0](https://github.com/anatolykoptev/go-engine/compare/v1.57.5...v1.58.0) (2026-12-04)
 
 
