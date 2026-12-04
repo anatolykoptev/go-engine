@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.59.1](https://github.com/anatolykoptev/go-engine/compare/v1.59.0...v1.59.1) (2026-12-04)
+
+
+### Changed
+
+* **search:** route Marginalia through queryclass ([#144](https://github.com/anatolykoptev/go-engine/issues/144)) ([f46ba24](https://github.com/anatolykoptev/go-engine/commit/f46ba2469de62e52c023fc76c5b21e8a7d8fd7a9))
+
 ## [1.59.0](https://github.com/anatolykoptev/go-engine/compare/v1.58.0...v1.59.0) (2026-12-04)
 
 
