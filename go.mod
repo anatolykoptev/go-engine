@@ -5,8 +5,8 @@ go 1.27.3
 require (
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.0
 	github.com/PuerkitoBio/goquery v1.11.0
-	github.com/anatolykoptev/go-kit v0.97.24
-	github.com/anatolykoptev/go-stealth v1.30.0
+	github.com/anatolykoptev/go-kit v0.97.26
+	github.com/anatolykoptev/go-stealth v1.32.1
 	github.com/go-shiori/dom v0.0.0-20230515143342-73569d674e1c
 	github.com/markusmobius/go-trafilatura v1.12.2
 	github.com/prometheus/client_golang v1.25.0

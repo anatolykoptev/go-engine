@@ -18,16 +18,17 @@ github.com/PuerkitoBio/goquery
 # github.com/RadhiFadlillah/whatlanggo v0.0.0-20240916001553-aac1f0f737fc
 ## explicit; go 1.12
 github.com/RadhiFadlillah/whatlanggo
-# github.com/anatolykoptev/go-kit v0.97.24
+# github.com/anatolykoptev/go-kit v0.97.26
 ## explicit; go 1.27.3
 github.com/anatolykoptev/go-kit/httputil
 github.com/anatolykoptev/go-kit/llm
 github.com/anatolykoptev/go-kit/metrics
 github.com/anatolykoptev/go-kit/pacing
 github.com/anatolykoptev/go-kit/svcauth
-# github.com/anatolykoptev/go-stealth v1.30.0
+# github.com/anatolykoptev/go-stealth v1.32.1
 ## explicit; go 1.27.3
 github.com/anatolykoptev/go-stealth
+github.com/anatolykoptev/go-stealth/internal/identitymodel
 github.com/anatolykoptev/go-stealth/internal/uri
 github.com/anatolykoptev/go-stealth/proxypool
 github.com/anatolykoptev/go-stealth/ratelimit
