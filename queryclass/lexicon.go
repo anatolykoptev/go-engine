@@ -1,3 +1,4 @@
+//nolint:goconst // lexicon data tables: canonical names and words repeat by design
 package queryclass
 
 // Thresholds and scores. Rules score 0.9 for a strong signal and 0.6 for a
@@ -60,18 +61,36 @@ var rules = []rule{
 	},
 	// TagCodeLibDocs is decided by the library list (libs.go), not a rule here.
 	{
-		tag:    TagFinance,
-		tokens: []string{"nasdaq", "nyse", "etf", "etfs", "forex", "bitcoin", "ethereum", "биткоин", "форекс", "акции", "акций", "дивиденды", "dividend", "dividends", "облигации", "биржа", "биржи", "ipo"},
+		tag: TagFinance,
+		tokens: []string{
+			"nasdaq", "nyse", "etf", "etfs", "forex", "bitcoin", "ethereum", "биткоин", "форекс", "дивиденды", "dividend",
+			"dividends", "облигации", "ipo",
+		},
 		phrases: compilePhrases([]string{
 			"stock price*", "stock market", "exchange rate*", "курс доллара", "курс евро", "курс валют", "курс рубля",
-			"s&p 500", "sp 500", "interest rate*", "ключевая ставка",
+			"курс биткоина", "s&p 500", "sp 500", "interest rate*", "ключевая ставка", "фондовая биржа", "фондовый рынок",
 		}),
-		weak: []string{"stock", "stocks", "invest", "investing", "investment", "курс", "рынок", "инвестиции", "market", "earnings"},
+		weak: []string{"stock", "stocks", "invest", "investing", "investment", "рынок", "инвестиции", "market", "earnings"},
+		// "акции" is also a shop promotion, "биржа" a labour exchange, "курс" a
+		// course: each needs a market word beside it.
+		ambiguous: []string{"акции", "акций", "биржа", "биржи", "курс", "курса"},
+		context: []string{
+			"брокер", "брокера", "брокеру", "дивиденды", "котировки", "газпрома", "сбербанка", "индекс", "портфель", "торги",
+			"торгов", "фондовая", "фондовый", "криптобиржа", "облигации", "usd", "eur", "cny", "доллара", "евро", "юаня",
+			"валют", "валюты", "цб", "ммвб", "мосбиржа", "nasdaq", "nyse", "крипты", "биткоин", "инвестиции", "инвестиций",
+		},
 	},
 	{
 		tag:      TagSPB,
-		tokens:   []string{"спб", "питер", "питере", "питера", "spb", "petersburg"},
+		tokens:   []string{"спб", "spb", "petersburg"},
 		prefixes: []string{"петербург", "санкт"},
+		phrases:  compilePhrases([]string{"в питере"}),
+		// "питер" is also a first name (питер пэн, питер паркер).
+		ambiguous: []string{"питер", "питера", "питере", "питеру"},
+		context: []string{
+			"афиша", "афиши", "куда", "сходить", "метро", "мост", "мосты", "мостов", "кафе", "музеи", "музей", "ресторан",
+			"рестораны", "достопримечательности", "экскурсии", "выходные", "прогулка", "бары", "бар",
+		},
 	},
 	{
 		tag:    TagAcademic,
@@ -87,10 +106,12 @@ var rules = []rule{
 		prefixes: []string{"твит"},
 	},
 	{
-		tag:      TagNews,
-		tokens:   []string{"сегодня", "погода"},
-		prefixes: []string{"новост"},
-		weak:     []string{"news", "breaking", "latest", "today", "weather"},
+		tag: TagNews,
+		tokens: []string{
+			"сегодня", "погода", "новость", "новости", "новостей", "новостям", "новостях", "новостями", "новостной",
+			"новостные", "новостная",
+		},
+		weak: []string{"news", "breaking", "latest", "today", "weather"},
 	},
 	{
 		tag:     TagShopping,
@@ -111,74 +132,98 @@ var rules = []rule{
 }
 
 // lib is one library the docs lookup can resolve. Order is the legacy
-// text.ExtractLibraryName order: the first matching entry names the library.
+// text.ExtractLibraryName order: the first qualifying entry names the library.
 type lib struct {
 	name string
 	term phrase
-	// ambiguous names are also ordinary words (gin, echo, fiber, ent, bun,
-	// express, ...) and only count with a context token from libContext.
+	// ambiguous names are also ordinary words (gin, echo, react, jest, pandas,
+	// ...) and count only with a context token: a language or framework word
+	// from libContext, a word specific to that library from libExtraContext,
+	// or a second ambiguous library name in the same query ("gin vs echo").
 	ambiguous bool
 }
 
-// libContext are tokens that make an ambiguous library name unambiguous.
+// libContext are language-specific tokens that make an ambiguous library name
+// unambiguous. Generic words (api, docs, install, package, library) are left
+// out on purpose: "amazon echo api", "express delivery docs" and "fiber optic
+// cable install" must stay general.
 var libContext = []string{
-	"go", "golang", "js", "javascript", "typescript", "ts", "node", "nodejs", "npm", "python", "pip", "rust", "cargo",
-	"crate", "framework", "library", "package", "module", "middleware", "router", "handler", "docs", "documentation",
-	"api", "install", "orm", "cli",
+	"go", "golang", "python", "pip", "npm", "node", "nodejs", "js", "javascript", "ts", "typescript", "rust", "cargo",
+	"crate", "import", "framework", "middleware", "router", "binding", "orm",
+}
+
+// libExtraContext adds words specific to one ambiguous library, keyed by its
+// canonical name.
+var libExtraContext = map[string][]string{
+	"react":         {"hook", "hooks", "component", "components", "props", "jsx", "tsx", "useeffect", "usestate"},
+	"angular":       {"component", "components", "directive", "directives", "rxjs", "ngmodule", "signals"},
+	"celery":        {"task", "tasks", "worker", "workers", "beat"},
+	"gatsby":        {"plugin", "plugins", "ssg"},
+	"pandas":        {"dataframe", "dataframes", "read_csv", "groupby"},
+	"playwright":    {"test", "tests", "locator", "locators", "screenshot", "selector", "e2e"},
+	"stripe":        {"webhook", "webhooks", "checkout", "subscription", "subscriptions", "paymentintent", "invoice", "payout"},
+	"jest":          {"test", "tests", "mock", "mocks", "snapshot", "snapshots", "expect"},
+	"cypress":       {"test", "tests", "e2e", "intercept"},
+	"mongoose":      {"schema", "schemas", "populate", "model", "models"},
+	"drizzle-orm":   {"schema", "migrations", "kit"},
+	"d3":            {"chart", "charts", "scale", "scales", "svg", "axis"},
+	"bun":           {"install", "run", "runtime", "lockfile", "bunx"},
+	"cobra":         {"cli", "subcommand", "subcommands", "flags", "pflag"},
+	"viper":         {"config", "configuration", "yaml", "unmarshal"},
+	"gin-gonic":     {"gonic"},
+	"echo":          {"labstack"},
+	"fiber":         {"fasthttp"},
+	"ent":           {"schema", "edges"},
+	"express":       {"nodejs", "req", "res"},
+	"flask":         {"blueprint", "blueprints", "jinja", "werkzeug"},
+	"koa":           {"ctx", "koajs"},
+	"radix-ui":      {"primitives"},
+	"remix":         {"loader", "loaders"},
+	"astro":         {"islands", "hydration"},
+	"apollo-client": {"graphql", "usequery"},
 }
 
 // libEntries lists term -> canonical name in legacy order. A multi-word term
 // ("express js") is never ambiguous.
-//
-//nolint:goconst // lexicon data table: canonical names repeat by design
 var libEntries = []struct {
 	term, name string
-	ambiguous  bool // a bare word that is also ordinary English: needs libContext
+	ambiguous  bool
 }{
-	{"next js", "next.js", false}, {"nextjs", "next.js", false},
-	{"react native", "react-native", false},
-	{"react", "react", false}, {"reactjs", "react", false}, {"vue js", "vue", false}, {"vuejs", "vue", false}, {"vue", "vue", false},
-	{"angular", "angular", false}, {"svelte", "svelte", false}, {"solid js", "solid", false},
-	{"express js", "express", false}, {"express", "express", true},
-	{"nestjs", "nestjs", false}, {"nuxt", "nuxt", false}, {"remix", "remix", true},
-	{"tailwindcss", "tailwindcss", false}, {"tailwind", "tailwindcss", false},
-	{"prisma", "prisma", false}, {"drizzle", "drizzle-orm", false},
-	{"zod", "zod", false}, {"trpc", "trpc", false},
-	{"playwright", "playwright", false}, {"puppeteer", "puppeteer", false},
-	{"jest", "jest", false}, {"vitest", "vitest", false}, {"cypress", "cypress", false},
+	{"next js", "next.js", false}, {"nextjs", "next.js", false}, {"react native", "react-native", false},
+	{"react", "react", true}, {"reactjs", "react", false}, {"vue js", "vue", false},
+	{"vuejs", "vue", false}, {"vue", "vue", false}, {"angular", "angular", true},
+	{"svelte", "svelte", false}, {"solid js", "solid", false}, {"express js", "express", false},
+	{"express", "express", true}, {"nestjs", "nestjs", false}, {"nuxt", "nuxt", false},
+	{"remix", "remix", true}, {"tailwindcss", "tailwindcss", false}, {"tailwind", "tailwindcss", false},
+	{"prisma", "prisma", false}, {"drizzle", "drizzle-orm", true}, {"zod", "zod", false},
+	{"trpc", "trpc", false}, {"playwright", "playwright", true}, {"puppeteer", "puppeteer", false},
+	{"jest", "jest", true}, {"vitest", "vitest", false}, {"cypress", "cypress", true},
 	{"webpack", "webpack", false}, {"vite", "vite", false}, {"esbuild", "esbuild", false},
-	{"three js", "three.js", false}, {"threejs", "three.js", false}, {"d3 js", "d3", false}, {"d3", "d3", false},
-	{"socket io", "socket.io", false}, {"axios", "axios", false},
-	{"tanstack", "tanstack-query", false}, {"react query", "tanstack-query", false},
-	{"zustand", "zustand", false}, {"jotai", "jotai", false}, {"redux", "redux", false},
-	{"shadcn", "shadcn-ui", false}, {"radix", "radix-ui", true},
-	{"astro", "astro", true}, {"gatsby", "gatsby", false},
-	{"deno", "deno", false}, {"bun", "bun", true},
-	{"hono", "hono", false}, {"fastify", "fastify", false}, {"koa", "koa", true},
-	{"fastapi", "fastapi", false}, {"django", "django", false}, {"flask", "flask", true},
-	{"sqlalchemy", "sqlalchemy", false}, {"pydantic", "pydantic", false},
-	{"celery", "celery", false}, {"pytest", "pytest", false},
-	{"langchain", "langchain", false}, {"llamaindex", "llama-index", false},
-	{"pandas", "pandas", false}, {"numpy", "numpy", false}, {"scipy", "scipy", false},
-	{"pytorch", "pytorch", false}, {"tensorflow", "tensorflow", false},
-	{"scikit learn", "scikit-learn", false}, {"sklearn", "scikit-learn", false},
-	{"matplotlib", "matplotlib", false}, {"streamlit", "streamlit", false},
-	{"httpx", "httpx", false}, {"aiohttp", "aiohttp", false},
-	{"beautifulsoup", "beautifulsoup4", false}, {"scrapy", "scrapy", false},
-	{"gin", "gin-gonic", true}, {"gin gonic", "gin-gonic", false},
-	{"echo", "echo", true}, {"fiber", "fiber", true},
-	{"gorm", "gorm", false}, {"ent", "ent", true},
-	{"cobra", "cobra", true}, {"viper", "viper", true},
-	{"tokio", "tokio", false}, {"actix", "actix-web", false}, {"axum", "axum", false},
-	{"serde", "serde", false}, {"reqwest", "reqwest", false},
-	{"supabase", "supabase", false}, {"firebase", "firebase", false},
-	{"mongodb", "mongodb", false}, {"mongoose", "mongoose", false},
-	{"redis", "redis", false}, {"elasticsearch", "elasticsearch", false},
-	{"docker", "docker", false}, {"kubernetes", "kubernetes", false}, {"k8s", "kubernetes", false},
-	{"terraform", "terraform", false}, {"pulumi", "pulumi", false},
+	{"three js", "three.js", false}, {"threejs", "three.js", false}, {"d3 js", "d3", false},
+	{"d3", "d3", true}, {"socket io", "socket.io", false}, {"axios", "axios", false},
+	{"tanstack", "tanstack-query", false}, {"react query", "tanstack-query", false}, {"zustand", "zustand", false},
+	{"jotai", "jotai", false}, {"redux", "redux", false}, {"shadcn", "shadcn-ui", false},
+	{"radix", "radix-ui", true}, {"astro", "astro", true}, {"gatsby", "gatsby", true},
+	{"deno", "deno", false}, {"bun", "bun", true}, {"hono", "hono", false},
+	{"fastify", "fastify", false}, {"koa", "koa", true}, {"fastapi", "fastapi", false},
+	{"django", "django", false}, {"flask", "flask", true}, {"sqlalchemy", "sqlalchemy", false},
+	{"pydantic", "pydantic", false}, {"celery", "celery", true}, {"pytest", "pytest", false},
+	{"langchain", "langchain", false}, {"llamaindex", "llama-index", false}, {"pandas", "pandas", true},
+	{"numpy", "numpy", false}, {"scipy", "scipy", false}, {"pytorch", "pytorch", false},
+	{"tensorflow", "tensorflow", false}, {"scikit learn", "scikit-learn", false}, {"sklearn", "scikit-learn", false},
+	{"matplotlib", "matplotlib", false}, {"streamlit", "streamlit", false}, {"httpx", "httpx", false},
+	{"aiohttp", "aiohttp", false}, {"beautifulsoup", "beautifulsoup4", false}, {"scrapy", "scrapy", false},
+	{"gin", "gin-gonic", true}, {"gin gonic", "gin-gonic", false}, {"echo", "echo", true},
+	{"fiber", "fiber", true}, {"gorm", "gorm", false}, {"ent", "ent", true},
+	{"cobra", "cobra", true}, {"viper", "viper", true}, {"tokio", "tokio", false},
+	{"actix", "actix-web", false}, {"axum", "axum", false}, {"serde", "serde", false},
+	{"reqwest", "reqwest", false}, {"supabase", "supabase", false}, {"firebase", "firebase", false},
+	{"mongodb", "mongodb", false}, {"mongoose", "mongoose", true}, {"redis", "redis", false},
+	{"elasticsearch", "elasticsearch", false}, {"docker", "docker", false}, {"kubernetes", "kubernetes", false},
+	{"k8s", "kubernetes", false}, {"terraform", "terraform", false}, {"pulumi", "pulumi", false},
 	{"htmx", "htmx", false}, {"alpine js", "alpinejs", false}, {"alpinejs", "alpinejs", false},
-	{"graphql", "graphql", false}, {"apollo", "apollo-client", true},
-	{"stripe", "stripe", false}, {"auth0", "auth0", false},
+	{"graphql", "graphql", false}, {"apollo", "apollo-client", true}, {"stripe", "stripe", true},
+	{"auth0", "auth0", false},
 }
 
 var libs = buildLibs()
@@ -194,23 +239,22 @@ func buildLibs() []lib {
 
 // libraryName returns the canonical library named in v, or "".
 func libraryName(v view) string {
-	ctx := -1 // lazily computed: 0 no context token, 1 present
+	var hits []lib
+	ambNames := map[string]struct{}{}
 	for _, l := range libs {
 		if !v.hasPhrase(l.term) {
 			continue
 		}
+		hits = append(hits, l)
 		if l.ambiguous {
-			if ctx < 0 {
-				ctx = 0
-				if v.anyToken(libContext) {
-					ctx = 1
-				}
-			}
-			if ctx == 0 {
-				continue
-			}
+			ambNames[l.name] = struct{}{}
 		}
-		return l.name
+	}
+	generic := v.anyToken(libContext)
+	for _, l := range hits {
+		if !l.ambiguous || generic || len(ambNames) >= 2 || v.anyToken(libExtraContext[l.name]) {
+			return l.name
+		}
 	}
 	return ""
 }

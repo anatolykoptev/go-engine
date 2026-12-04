@@ -141,17 +141,24 @@ func (v view) weakHit(weak []string) bool {
 }
 
 // rule is one tag's lexicon. A strong hit (token, prefix or phrase) scores
-// scoreStrong; a weak hit scores scoreWeak.
+// scoreStrong; a weak hit scores scoreWeak. An ambiguous token is a word that
+// is also an ordinary name or noun ("питер", "акции", "биржа"): it scores
+// strong only next to a token from context, and otherwise not at all.
 type rule struct {
-	tag      Tag
-	tokens   []string
-	prefixes []string
-	phrases  []phrase
-	weak     []string
+	tag       Tag
+	tokens    []string
+	prefixes  []string
+	phrases   []phrase
+	weak      []string
+	ambiguous []string
+	context   []string
 }
 
 func (r rule) score(v view) float64 {
 	if v.anyToken(r.tokens) || v.anyPrefix(r.prefixes) || v.anyPhrase(r.phrases) {
+		return scoreStrong
+	}
+	if v.anyToken(r.ambiguous) && (v.anyToken(r.context)) {
 		return scoreStrong
 	}
 	if len(r.weak) > 0 && v.weakHit(r.weak) {

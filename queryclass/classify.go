@@ -13,23 +13,21 @@ import (
 // Metric names. Labels come from closed sets (method, tag); the query text is
 // never a label.
 const (
-	metricTotal        = "queryclass_total"
-	metricTagTotal     = "queryclass_tag_total"
-	metricDuration     = "queryclass_duration_seconds"
-	metricShadowTotal  = "queryclass_shadow_total"
-	metricShadowDiff   = "queryclass_shadow_disagree_total"
-	metricEmbedError   = "queryclass_embed_error_total"
-	labelMethod        = "method"
-	labelTag           = "tag"
-	labelNone          = "none"
-	langRU             = "ru"
-	langEN             = "en"
-	freshPhraseThisWk  = "this week"
-	freshPhraseRightNw = "right now"
+	metricTotal       = "queryclass_total"
+	metricTagTotal    = "queryclass_tag_total"
+	metricDuration    = "queryclass_duration_seconds"
+	metricShadowTotal = "queryclass_shadow_total"
+	metricShadowDiff  = "queryclass_shadow_disagree_total"
+	metricEmbedError  = "queryclass_embed_error_total"
+	labelMethod       = "method"
+	labelTag          = "tag"
+	labelNone         = "none"
+	langRU            = "ru"
+	langEN            = "en"
 )
 
 type config struct {
-	embed   *embedScorer
+	embed   *EmbedLayer
 	mode    EmbedMode
 	metrics *kitmetrics.Registry
 	timeout time.Duration
@@ -45,7 +43,7 @@ func WithMetrics(m *kitmetrics.Registry) Option { return func(c *config) { c.met
 // it is also an ordinary word in technical queries ("latest rust features").
 var (
 	freshTokens  = []string{"today", "tonight", "сегодня", "сейчас", "breaking"}
-	freshPhrases = compilePhrases([]string{freshPhraseThisWk, freshPhraseRightNw})
+	freshPhrases = compilePhrases([]string{"this week", "right now"})
 )
 
 // tagPriority breaks equal scores: allTags order, which lists the code.*
@@ -74,7 +72,7 @@ func Classify(ctx context.Context, q Query, opts ...Option) Result {
 	res := Result{Format: detectFormat(v), Fresh: isFresh(q, v), Lang: detectLang(q)}
 	asserted := validAsserted(q.Asserted)
 
-	cands := intentCandidates(lower, v)
+	cands := alwaysCandidates(lower, v)
 	if len(asserted) > 0 {
 		for _, t := range asserted {
 			cands = append(cands, TagScore{Tag: t, Score: scoreAssert, Method: MethodAsserted})
@@ -115,9 +113,15 @@ func containsTag(ts []Tag, t Tag) bool {
 	return false
 }
 
-// intentCandidates scores the intent tags plus news and shopping rules'
-// shared pass. Intent tags are computed even for asserted queries.
-func intentCandidates(lower string, v view) []TagScore {
+// alwaysScored reports the tags computed even when the caller asserted a
+// domain: the intent tags plus news and shopping, which decide whether a source
+// such as Marginalia is the wrong one ("latest ai news today" must carry news
+// next to an asserted code tag).
+func alwaysScored(t Tag) bool { return t.IsIntent() || t == TagNews || t == TagShopping }
+
+// alwaysCandidates scores the always-computed tags, including the site-name and
+// site: operator checks that no lexicon rule covers.
+func alwaysCandidates(lower string, v view) []TagScore {
 	var out []TagScore
 	if isSiteName(lower) {
 		out = append(out, TagScore{Tag: TagNavigational, Score: scoreStrong, Method: MethodRules})
@@ -126,7 +130,7 @@ func intentCandidates(lower string, v view) []TagScore {
 		out = append(out, TagScore{Tag: TagSiteRestricted, Score: scoreStrong, Method: MethodRules})
 	}
 	for _, r := range rules {
-		if !r.tag.IsIntent() {
+		if !alwaysScored(r.tag) {
 			continue
 		}
 		if s := r.score(v); s >= tau && !containsCand(out, r.tag) {
@@ -136,10 +140,10 @@ func intentCandidates(lower string, v view) []TagScore {
 	return out
 }
 
-// domainCandidates scores the domain rules and the library list.
+// domainCandidates scores the remaining domain rules and the library list.
 func domainCandidates(v view) (cands []TagScore, library string) {
 	for _, r := range rules {
-		if r.tag.IsIntent() {
+		if alwaysScored(r.tag) {
 			continue
 		}
 		if s := r.score(v); s >= tau {

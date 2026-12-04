@@ -21,6 +21,9 @@ func (r formatRule) matches(v view) bool {
 // comparison words are checked BEFORE fact, so "what is the difference
 // between X and Y" is a comparison, not a fact. go-search carries its own
 // isComparisonQuery to patch exactly that; this removes the need for it.
+// "курс" alone is no longer a fact word ("курс python" is a course); it counts
+// only in a currency phrase.
+//
 // The weak comparison words ("или", "лучше") still rank after fact, as before.
 var (
 	formatComparisonStrong = formatRule{
@@ -31,9 +34,9 @@ var (
 	}
 	formatFact = formatRule{
 		format:   FormatFact,
-		tokens:   []string{"курс", "курса", "цена", "стоимость", "когда", "дата", "население"},
+		tokens:   []string{"цена", "стоимость", "когда", "дата", "население"},
 		prefixes: []string{"price"},
-		phrases:  compilePhrases([]string{"сколько стоит", "какой год", "who is", "кто такой", "кто это", "what is the", "какой размер"}),
+		phrases:  compilePhrases([]string{"курс доллара", "курс евро", "курс валют", "курс рубля", "курс биткоина", "сколько стоит", "какой год", "who is", "кто такой", "кто это", "what is the", "какой размер"}),
 	}
 	formatComparisonWeak = formatRule{
 		format: FormatComparison,

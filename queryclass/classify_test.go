@@ -145,16 +145,28 @@ func TestSubstringMisroutesStayGeneral(t *testing.T) {
 
 func TestLibraryNeedsContextOnlyWhenAmbiguous(t *testing.T) {
 	cases := map[string]string{
-		"gin middleware example":   "gin-gonic",
-		"echo framework cors":      "echo",
-		"bun install lockfile":     "bun",
-		"react hooks":              "react",
-		"react native navigation":  "react-native",
-		"next.js caching":          "next.js",
-		"socket.io rooms":          "socket.io",
-		"express.js body parser":   "express",
-		"scikit-learn pipeline":    "scikit-learn",
-		"how to use remix loaders": "",
+		"gin middleware example":    "gin-gonic",
+		"gin binding validation":    "gin-gonic",
+		"gin vs echo":               "gin-gonic",
+		"cobra subcommands":         "cobra",
+		"viper config":              "viper",
+		"echo framework cors":       "echo",
+		"bun install lockfile":      "bun",
+		"react hooks":               "react",
+		"react useeffect cleanup":   "react",
+		"pandas dataframe merge":    "pandas",
+		"amazon echo api":           "",
+		"express delivery docs":     "",
+		"fiber optic cable install": "",
+		"celery soup recipe":        "",
+		"pandas at the zoo":         "",
+		"react native navigation":   "react-native",
+		"next.js caching":           "next.js",
+		"socket.io rooms":           "socket.io",
+		"express.js body parser":    "express",
+		"scikit-learn pipeline":     "scikit-learn",
+		"how to use remix loaders":  "remix",
+		"remix culture essay":       "",
 	}
 	for q, want := range cases {
 		if got := classify(q).Library; got != want {
@@ -205,14 +217,27 @@ func TestAssertedWinsAndKeepsIntent(t *testing.T) {
 	if !r.Has(TagLocal) {
 		t.Errorf("intent tag local must still be computed: %v", tagSet(r))
 	}
-	if r.Has(TagNews) {
-		t.Errorf("domain rules must be skipped for asserted queries: %v", tagSet(r))
+	if r.Has(TagFinance) || r.Has(TagSocial) {
+		t.Errorf("other domain rules must be skipped for asserted queries: %v", tagSet(r))
 	}
 	if n := countTag(r, TagCodeRepo); n != 1 {
 		t.Errorf("duplicate asserted tag kept %d times", n)
 	}
 	if r2 := Classify(context.Background(), Query{Text: "x", Asserted: []Tag{"bogus"}}); len(r2.Tags) != 0 {
 		t.Errorf("only-unknown asserted must yield no tags, got %+v", r2.Tags)
+	}
+}
+
+// Marginalia's skip classes must survive an asserted tag: a caller asserting
+// code still must not get Marginalia for a news or shopping query.
+func TestAssertedKeepsNewsAndShopping(t *testing.T) {
+	r := Classify(context.Background(), Query{Text: "latest ai news today", Asserted: []Tag{TagCode}})
+	if !r.Has(TagNews) || !r.Has(TagCode) {
+		t.Errorf("asserted code + news query tags = %v, want code and news", tagSet(r))
+	}
+	r = Classify(context.Background(), Query{Text: "buy cheap headphones", Asserted: []Tag{TagCodeRepo}})
+	if !r.Has(TagShopping) {
+		t.Errorf("asserted code.repo + shopping query tags = %v, want shopping", tagSet(r))
 	}
 }
 

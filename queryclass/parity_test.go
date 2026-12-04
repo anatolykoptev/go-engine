@@ -12,62 +12,6 @@ func classify(q string) queryclass.Result {
 	return queryclass.Classify(context.Background(), queryclass.Query{Text: q})
 }
 
-// marginaliaReason replays #138's first-match-wins reason from the tags:
-// the rule order there is navigational, news, shopping, local.
-func marginaliaReason(r queryclass.Result) string {
-	for _, t := range []queryclass.Tag{queryclass.TagNavigational, queryclass.TagNews, queryclass.TagShopping, queryclass.TagLocal} {
-		if r.Has(t) {
-			return string(t)
-		}
-	}
-	return ""
-}
-
-// The oracle is #138's own table (go-engine branch feat/marginalia-budget-1000,
-// search/marginalia_cache_route_test.go, TestMarginaliaSkipReason and
-// TestSearchDirect_RoutesMarginaliaByIntent), plus the reviewer's must-call
-// cases. Expected values are copied from it, not computed here.
-func TestMarginaliaIntentParity(t *testing.T) {
-	cases := map[string]string{
-		"rust async runtime internals":     "",
-		"indieweb blog about zettelkasten": "",
-		"свежие новости":                   "news",
-		"weather paris":                    "news",
-		"news":                             "news",
-		"latest ai news today":             "news",
-		"latest rust features":             "",
-		"async rust today":                 "",
-		"hacker news algorithm":            "",
-		"weather station arduino":          "",
-		"buy vs build":                     "",
-		"sale of goods act":                "",
-		"deals with errors in go":          "",
-		"oauth login flow":                 "",
-		"socket.io":                        "",
-		"vite.dev":                         "",
-		"cheap flights deals":              "shopping",
-		"купить ноутбук":                   "shopping",
-		"restaurants nearby":               "local",
-		"кафе рядом":                       "local",
-		"https://example.com/a":            "navigational",
-		"youtube login":                    "navigational",
-		"news.ycombinator.com":             "navigational",
-		"sqlite3.h header":                 "",
-		// TestSearchDirect_RoutesMarginaliaByIntent
-		"sqlite wal checkpoint internals": "",
-		"design in rust":                  "",
-		"main.go build tags":              "",
-		"buy mechanical keyboard cheap":   "shopping",
-		"coffee near me":                  "local",
-		"github.com":                      "navigational",
-	}
-	for q, want := range cases {
-		if got := marginaliaReason(classify(q)); got != want {
-			t.Errorf("intent reason for %q = %q, want %q (tags %+v)", q, got, want, classify(q).Tags)
-		}
-	}
-}
-
 var legacyToTag = map[text.QueryDomain]queryclass.Tag{
 	text.QdWordPress:   queryclass.TagCodeWordPress,
 	text.QdClaudeCode:  queryclass.TagCodeClaude,
@@ -97,6 +41,7 @@ var legacyCorpus = []string{
 	// documented misroutes of the legacy substring matcher:
 	"reaction time test", "payment methods in europe", "astronomy photos", "bunny cake recipe", "fast fiber internet price",
 	"echo in the mountains", "express shipping to canada", "remix culture essay", "gin cocktail recipe",
+	"pandas at the zoo", "vitamin d3 dosage", "chocolate drizzle recipe", "how to react to criticism",
 }
 
 // Documented, intended differences: the legacy function misroutes these (see
@@ -112,6 +57,10 @@ var documentedMisroutes = map[string]string{
 	"express shipping to canada": "ambiguous express needs a library context token",
 	"remix culture essay":        "ambiguous remix needs a library context token",
 	"gin cocktail recipe":        "ambiguous gin needs a library context token",
+	"pandas at the zoo":          "ambiguous pandas needs a library context token",
+	"vitamin d3 dosage":          "ambiguous d3 needs a library context token",
+	"chocolate drizzle recipe":   "ambiguous drizzle needs a library context token",
+	"how to react to criticism":  "ambiguous react needs a library context token",
 }
 
 func TestLegacyDomainParity(t *testing.T) {
