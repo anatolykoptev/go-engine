@@ -8,7 +8,7 @@ fetch pages, extract text, chunk and rank it. Every document is indexed in
 ## Layout
 
 One directory per package, no `cmd/`: `extract`, `fetch`, `imagesearch`, `llm`, `metrics`,
-`pipeline`, `search`, `sources` (+ `sources/gosearch`), `text`, `webtext`, `websearch`. The
+`pipeline`, `queryclass`, `search`, `sources` (+ `sources/gosearch`), `text`, `webtext`, `websearch`. The
 `cache` and `webcache` packages were removed (#21); `docs/ARCHITECTURE.md` and
 `docs/ROADMAP.md` still describe the v1.3 shape, so trust the code over them.
 
