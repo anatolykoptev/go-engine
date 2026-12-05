@@ -155,6 +155,13 @@ func searchMarginaliaDirect(ctx context.Context, bc BrowserDoer, query, key stri
 	headers := websearch.ChromeFetchHeadersFor(bc, stealth.FetchSiteSameOrigin)
 	headers["accept"] = "application/json"
 	headers["referer"] = "https://api.marginalia.nu/"
+	// Drop Chrome's accept-encoding: the browser header set advertises
+	// gzip/br/zstd, but the Marginalia doer is a plain net/http client, and a
+	// transport only decompresses gzip transparently when the caller did NOT
+	// set Accept-Encoding itself. Forwarding the header leaves the body
+	// compressed and json decode fails on the gzip magic byte. With the key
+	// absent the transport adds "Accept-Encoding: gzip" and decodes for us.
+	delete(headers, "accept-encoding")
 
 	data, _, status, err := bc.Do(http.MethodGet, apiURL, headers, nil)
 	if err != nil {

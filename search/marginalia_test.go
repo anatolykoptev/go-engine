@@ -1,6 +1,8 @@
 package search
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"go/ast"
@@ -476,5 +478,54 @@ func TestMarginaliaDirectDoer_NoProxyNoRedirect(t *testing.T) {
 	}
 	if d := newMarginaliaDoer(); d.Client.CheckRedirect == nil {
 		t.Fatal("SSRF-guarded client dropped CheckRedirect")
+	}
+}
+
+// TestRunMarginalia_GzipEncodedResponse drives runMarginalia end to end
+// against a live httptest server that serves its JSON gzip-compressed (as
+// api.marginalia.nu does when the request advertises accept-encoding: gzip).
+// The request headers come from ChromeFetchHeadersFor, which includes
+// accept-encoding; a plain net/http client only decompresses gzip when the
+// caller did NOT set accept-encoding itself, so the body must reach
+// ParseMarginaliaJSON decoded.
+//
+// RED-ON-REVERT: restore the accept-encoding header in searchMarginaliaDirect
+// -> the transport leaves the body compressed -> json decode fails with
+// "invalid character '\x1f'" -> runMarginalia returns an error -> the test
+// fails.
+func TestRunMarginalia_GzipEncodedResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			http.Error(w, "test requires a gzip-capable request", http.StatusBadRequest)
+			return
+		}
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		if _, err := gz.Write([]byte(`{"results":[{"url":"https://example.com","title":"T","description":"d","quality":1}]}`)); err != nil {
+			t.Errorf("gzip write: %v", err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Errorf("gzip close: %v", err)
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(buf.Bytes())
+	}))
+	defer srv.Close()
+	old := marginaliaAPIBase
+	marginaliaAPIBase = srv.URL + "/"
+	defer func() { marginaliaAPIBase = old }()
+
+	plain := &HTTPDoer{Client: srv.Client()}
+	cfg := DirectConfig{
+		MarginaliaDoer:   plain,
+		MarginaliaBudget: NewMarginaliaBudget(10, nil),
+	}
+	results, err := runMarginalia(context.Background(), cfg, "golang")
+	if err != nil {
+		t.Fatalf("runMarginalia on gzip-encoded upstream: %v", err)
+	}
+	if len(results) != 1 || results[0].Title != "T" {
+		t.Fatalf("results = %v, want 1 result titled T", results)
 	}
 }
