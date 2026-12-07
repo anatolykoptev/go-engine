@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -152,5 +153,32 @@ func TestSearchDirect_RoutesMarginaliaByIntent(t *testing.T) {
 				t.Errorf("upstream requests for %q = %d, want %d", tc.query, got, tc.want)
 			}
 		})
+	}
+}
+
+// Mutation: restoring the raw q in the key makes (1) and (4) fail -> RED by
+// assertion.
+func TestMarginaliaCacheKey_BoundedAndNormalised(t *testing.T) {
+	long := strings.Repeat("x", 100000)
+	if got := len(marginaliaCacheKey(long)); got > 128 {
+		t.Errorf("key length for 100k query = %d, want <= 128", got)
+	}
+
+	k1 := marginaliaCacheKey("  Foo   BAR ")
+	k2 := marginaliaCacheKey("foo bar")
+	if k1 != k2 {
+		t.Errorf("normalised keys differ: %q vs %q", k1, k2)
+	}
+
+	k3 := marginaliaCacheKey("foo baz")
+	if k2 == k3 {
+		t.Errorf("different queries share a key: %q", k2)
+	}
+
+	if strings.Contains(k2, "foo") {
+		t.Errorf("key contains raw query text: %q", k2)
+	}
+	if !strings.HasPrefix(k2, "marginalia:resp:v2:") {
+		t.Errorf("key missing v2 prefix: %q", k2)
 	}
 }

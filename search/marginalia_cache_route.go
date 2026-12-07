@@ -2,6 +2,8 @@ package search
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"strconv"
@@ -39,12 +41,15 @@ const metricMarginaliaRoutedSkip = "marginalia_routed_skip"
 
 // marginaliaCacheKey builds the cache key from the normalised query (lowercase,
 // whitespace collapsed) plus every parameter that changes the upstream result:
-// the result count and the page. Marginalia's search API takes no language
-// parameter, so none is part of the key (adding one would only fragment it).
-// The API key is never part of the key.
+// the result count and the page. The query enters the key as its SHA-256 hex
+// digest, never as text, so the key length is bounded however long the query
+// is. Marginalia's search API takes no language parameter, so none is part of
+// the key (adding one would only fragment it). The API key is never part of
+// the key.
 func marginaliaCacheKey(query string) string {
 	q := strings.Join(strings.Fields(strings.ToLower(query)), " ")
-	return "marginalia:resp:v1:count=" + strconv.Itoa(marginaliaResultCount) + ":page=1:q=" + q
+	sum := sha256.Sum256([]byte(q))
+	return "marginalia:resp:v2:count=" + strconv.Itoa(marginaliaResultCount) + ":page=1:q=" + hex.EncodeToString(sum[:])
 }
 
 // marginaliaCacheGet returns a cached response, counting the hit or miss.
