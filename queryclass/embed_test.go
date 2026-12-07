@@ -366,6 +366,57 @@ func TestEmbedCentroidsBuiltOnce(t *testing.T) {
 	}
 }
 
+// ctxEmbedder blocks inside Embed on its context: unlike topicEmbedder.hang,
+// it observes cancellation, so Close cancelling the warm-up is visible.
+type ctxEmbedder struct {
+	calls     atomic.Int32
+	started   chan struct{}
+	cancelled chan struct{}
+	startOnce sync.Once
+}
+
+func newCtxEmbedder() *ctxEmbedder {
+	return &ctxEmbedder{started: make(chan struct{}), cancelled: make(chan struct{})}
+}
+
+func (e *ctxEmbedder) Embed(ctx context.Context, _ []string) ([][]float32, error) {
+	e.calls.Add(1)
+	e.startOnce.Do(func() { close(e.started) })
+	<-ctx.Done()
+	select {
+	case <-e.cancelled:
+	default:
+		close(e.cancelled)
+	}
+	return nil, ctx.Err()
+}
+
+// Mutation: deriving the warm attempt from context.Background() again leaves
+// cancelled never closing inside fastReturn -> RED by assertion, not a compile
+// error.
+func TestEmbedCloseCancelsInflightBuild(t *testing.T) {
+	e := newCtxEmbedder()
+	l := NewEmbedLayer(e, WithWarmTimeout(longTimeout), WithWarmRetry(5*time.Millisecond))
+	select {
+	case <-e.started:
+	case <-time.After(pollTimeout):
+		t.Fatal("embedder never started")
+	}
+	l.Close()
+	select {
+	case <-e.cancelled:
+	case <-time.After(fastReturn):
+		t.Fatal("Close did not cancel the in-flight centroid build")
+	}
+	time.Sleep(20 * time.Millisecond) // let any retry fire
+	if got := e.calls.Load(); got != 1 {
+		t.Errorf("embedder calls = %d, want 1 (no retry after Close)", got)
+	}
+	if l.Ready() {
+		t.Error("ready despite the cancelled build")
+	}
+}
+
 // Warm-up never runs on a request: while the centroid batch hangs, searches
 // proceed rules-only at once and count not_ready.
 func TestEmbedWarmUpIsOffTheRequestPath(t *testing.T) {
