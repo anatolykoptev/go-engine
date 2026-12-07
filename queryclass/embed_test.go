@@ -369,10 +369,11 @@ func TestEmbedCentroidsBuiltOnce(t *testing.T) {
 // ctxEmbedder blocks inside Embed on its context: unlike topicEmbedder.hang,
 // it observes cancellation, so Close cancelling the warm-up is visible.
 type ctxEmbedder struct {
-	calls     atomic.Int32
-	started   chan struct{}
-	cancelled chan struct{}
-	startOnce sync.Once
+	calls      atomic.Int32
+	started    chan struct{}
+	cancelled  chan struct{}
+	startOnce  sync.Once
+	cancelOnce sync.Once
 }
 
 func newCtxEmbedder() *ctxEmbedder {
@@ -383,11 +384,7 @@ func (e *ctxEmbedder) Embed(ctx context.Context, _ []string) ([][]float32, error
 	e.calls.Add(1)
 	e.startOnce.Do(func() { close(e.started) })
 	<-ctx.Done()
-	select {
-	case <-e.cancelled:
-	default:
-		close(e.cancelled)
-	}
+	e.cancelOnce.Do(func() { close(e.cancelled) })
 	return nil, ctx.Err()
 }
 
