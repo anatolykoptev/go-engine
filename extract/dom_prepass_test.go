@@ -64,6 +64,9 @@ func TestExtract_CitationRefsByStructure(t *testing.T) {
 		{"sup.reference", `<p>Valkey is fast.<sup class="reference"><a href="#n1">[1]</a></sup> It is free.</p>`, "Valkey is fast. It is free.", "[1]"},
 		{"aria doc-noteref", `<p>Valkey is fast.<a role="doc-noteref" href="#fn1">2</a> It is free.</p>`, "Valkey is fast. It is free.", "fast.2"},
 		{"cite_note anchor in bare sup", `<p>Valkey is fast.<sup><a href="#cite_note-3">[3]</a></sup> It is free.</p>`, "Valkey is fast. It is free.", "[3]"},
+		// Mutation: dropping the #cite_ref prefix condition in citationRef -> both new rows RED.
+		{"cite_ref anchor", `<p>Valkey is fast.<a href="#cite_ref-3">[3]</a> It is free.</p>`, "Valkey is fast. It is free.", "[3]"},
+		{"cite_ref anchor in bare sup", `<p>Valkey is fast.<sup><a href="#cite_ref-4">[4]</a></sup> It is free.</p>`, "Valkey is fast. It is free.", "[4]"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.59.3](https://github.com/anatolykoptev/go-engine/compare/v1.59.2...v1.59.3) (2026-12-07)
+
+
+### Fixed
+
+* **extract:** remove #cite_ref citation anchors in the DOM pre-pass (go-search[#478](https://github.com/anatolykoptev/go-engine/issues/478)) ([#147](https://github.com/anatolykoptev/go-engine/issues/147)) ([9e09c75](https://github.com/anatolykoptev/go-engine/commit/9e09c75142709439521b8bf4eb5d489418be4fb6))
+* **queryclass:** Close cancels an in-flight centroid build ([#148](https://github.com/anatolykoptev/go-engine/issues/148)) ([997e04f](https://github.com/anatolykoptev/go-engine/commit/997e04f29a9f6794a3f46f0ecc5c1692be195102))
+
 ## [1.59.2](https://github.com/anatolykoptev/go-engine/compare/v1.59.1...v1.59.2) (2026-12-07)
 
 

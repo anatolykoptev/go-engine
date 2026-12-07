@@ -80,7 +80,8 @@ type EmbedLayer struct {
 	ready    atomic.Bool
 	failedAt atomic.Int64 // unix nanos of the last failure, 0 = none
 	shadow   chan struct{}
-	stop     chan struct{}
+	ctx      context.Context
+	cancel   context.CancelFunc
 	stopOnce sync.Once
 
 	mu        sync.Mutex
@@ -113,9 +114,10 @@ func WithWarmRetry(d time.Duration) LayerOption {
 // (counted as not_ready), so a slow embedder never delays a search. Call Close
 // to stop the warm-up retries.
 func NewEmbedLayer(e Embedder, opts ...LayerOption) *EmbedLayer {
+	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // cancel is stored on the layer and run by Close
 	l := &EmbedLayer{
 		e: e, now: time.Now, warmTO: defaultWarmTimeout, warmRetry: defaultWarmRetry,
-		shadow: make(chan struct{}, shadowMaxInflight), stop: make(chan struct{}),
+		shadow: make(chan struct{}, shadowMaxInflight), ctx: ctx, cancel: cancel,
 	}
 	for _, o := range opts {
 		o(l)
@@ -129,17 +131,17 @@ func NewEmbedLayer(e Embedder, opts ...LayerOption) *EmbedLayer {
 // Ready reports whether the centroids are built.
 func (l *EmbedLayer) Ready() bool { return l != nil && l.ready.Load() }
 
-// Close stops background warm-up retries. Scoring that already has centroids
-// keeps working.
+// Close cancels an in-flight centroid build and stops the warm-up retries.
+// Scoring that already has centroids keeps working.
 func (l *EmbedLayer) Close() {
 	if l != nil {
-		l.stopOnce.Do(func() { close(l.stop) })
+		l.stopOnce.Do(l.cancel)
 	}
 }
 
 func (l *EmbedLayer) warm() {
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), l.warmTO)
+		ctx, cancel := context.WithTimeout(l.ctx, l.warmTO)
 		err := l.buildCentroids(ctx)
 		cancel()
 		if err == nil {
@@ -147,7 +149,7 @@ func (l *EmbedLayer) warm() {
 		}
 		select {
 		case <-time.After(l.warmRetry):
-		case <-l.stop:
+		case <-l.ctx.Done():
 			return
 		}
 	}
