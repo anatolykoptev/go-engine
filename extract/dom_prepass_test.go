@@ -213,6 +213,73 @@ func TestPrepareDOM_CiteRefShellsRemoved(t *testing.T) {
 	}
 }
 
+// Whitespace left around a removed cite anchor is part of the empty shell,
+// not content that keeps it alive.
+// Mutation: restore the FirstChild != nil emptiness test in removeEmptyShells
+// -> the <b> assertion goes RED because the whitespace-only shell remains.
+func TestPrepareDOM_WhitespaceOnlyCiteShellRemoved(t *testing.T) {
+	src := `<html><body><ol><li>Smith, J. <b>` + "\n" + `<a href="#cite_ref-1">^</a>` + "\n" + `</b> First reference.</li></ol></body></html>`
+	doc := parseForTest(t, src)
+	prepareDOM(doc)
+	var buf strings.Builder
+	if err := html.Render(&buf, doc); err != nil {
+		t.Fatal(err)
+	}
+	got := buf.String()
+	for _, gone := range []string{"cite_ref", "<b>"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("citation remnant %q in:\n%s", gone, got)
+		}
+	}
+	for _, want := range []string{"Smith, J.", "First reference."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lost %q in:\n%s", want, got)
+		}
+	}
+}
+
+// With two anchors in one <sup>, the shell must survive the first removal
+// and disappear only after the last anchor is gone.
+func TestPrepareDOM_TwoCiteAnchorsInOneSup(t *testing.T) {
+	src := `<html><body><ol><li><sup><a href="#cite_ref-1">^</a><a href="#cite_ref-2">^</a></sup> Reference text.</li></ol></body></html>`
+	doc := parseForTest(t, src)
+	prepareDOM(doc)
+	var buf strings.Builder
+	if err := html.Render(&buf, doc); err != nil {
+		t.Fatal(err)
+	}
+	got := buf.String()
+	for _, gone := range []string{"cite_ref", "<sup>"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("citation remnant %q in:\n%s", gone, got)
+		}
+	}
+	if !strings.Contains(got, "Reference text.") {
+		t.Errorf("lost reference text in:\n%s", got)
+	}
+}
+
+// A shell with non-whitespace sibling content is not empty: only the cite
+// anchor is removed.
+func TestPrepareDOM_CiteShellKeepsSiblingContent(t *testing.T) {
+	src := `<html><body><ol><li><b><a href="#cite_ref-1">^</a> kept words</b> Reference text.</li></ol></body></html>`
+	doc := parseForTest(t, src)
+	prepareDOM(doc)
+	var buf strings.Builder
+	if err := html.Render(&buf, doc); err != nil {
+		t.Fatal(err)
+	}
+	got := buf.String()
+	if strings.Contains(got, "cite_ref") {
+		t.Errorf("cite anchor remains in:\n%s", got)
+	}
+	for _, want := range []string{"<b>", "kept words", "Reference text."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lost %q in:\n%s", want, got)
+		}
+	}
+}
+
 // Only the dashed form #cite_note-/ #cite_ref- is a citation anchor; a href
 // that merely starts with the same letters is an ordinary link.
 // Mutation: restore the bare prefixes in citationRef -> the href and text of

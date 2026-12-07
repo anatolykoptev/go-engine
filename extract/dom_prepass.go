@@ -55,7 +55,7 @@ func removeCitationRefs(doc *html.Node) {
 }
 
 // removeEmptyShells removes ancestor <sup>, <i> or <b> elements left with no
-// children, stopping at the first ancestor that still has content; no other
+// content, stopping at the first ancestor that still has content; no other
 // element is ever removed.
 func removeEmptyShells(n *html.Node) {
 	for n != nil && n.Parent != nil {
@@ -64,13 +64,24 @@ func removeEmptyShells(n *html.Node) {
 		default:
 			return
 		}
-		if n.FirstChild != nil {
+		if !shellEmpty(n) {
 			return
 		}
 		p := n.Parent // RemoveChild clears n.Parent, so step up before detaching
 		p.RemoveChild(n)
 		n = p
 	}
+}
+
+// shellEmpty reports whether n has no children or only whitespace-only text
+// children.
+func shellEmpty(n *html.Node) bool {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type != html.TextNode || strings.TrimSpace(c.Data) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // citationRef returns the node to remove when el is a citation reference,
