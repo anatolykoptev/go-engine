@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.59.7](https://github.com/anatolykoptev/go-engine/compare/v1.59.6...v1.59.7) (2026-12-07)
+
+
+### Fixed
+
+* **queryclass:** Close cancels in-flight shadow scores and the warm-up retry ([#151](https://github.com/anatolykoptev/go-engine/issues/151)) ([#159](https://github.com/anatolykoptev/go-engine/issues/159)) ([6f3103e](https://github.com/anatolykoptev/go-engine/commit/6f3103ee104ace4dd8802c749d13eb0d339e4137))
+
 ## [1.59.6](https://github.com/anatolykoptev/go-engine/compare/v1.59.5...v1.59.6) (2026-12-07)
 
 
