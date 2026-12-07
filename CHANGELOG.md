@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.59.2](https://github.com/anatolykoptev/go-engine/compare/v1.59.1...v1.59.2) (2026-12-07)
+
+
+### Fixed
+
+* **fetch:** check interstitial headings when the response has no content type ([#127](https://github.com/anatolykoptev/go-engine/issues/127)) ([#146](https://github.com/anatolykoptev/go-engine/issues/146)) ([94da7bd](https://github.com/anatolykoptev/go-engine/commit/94da7bde276512a4a1172b16add86504ed4e60a9))
+
 ## [1.59.1](https://github.com/anatolykoptev/go-engine/compare/v1.59.0...v1.59.1) (2026-12-04)
 
 
