@@ -97,13 +97,13 @@ func normalizeInterstitialText(s string) string {
 const htmlMediaType = "text/html"
 
 // isHTMLResponse reports whether the interstitial heuristic may parse this
-// body as HTML. Explicit non-HTML media types are authoritative; when the
-// response has no content type, use the standard library's content sniffer so
-// HTML-looking bodies remain covered.
+// body as HTML. An absent content type is treated as possible HTML: the
+// caller bounds the body and visible-text sizes, and parsing a non-HTML body
+// finds no heading. Explicit non-HTML media types are authoritative.
 func isHTMLResponse(contentType string, body []byte) bool {
 	contentType = strings.TrimSpace(contentType)
 	if contentType == "" {
-		return strings.HasPrefix(http.DetectContentType(body), "text/html")
+		return true
 	}
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
