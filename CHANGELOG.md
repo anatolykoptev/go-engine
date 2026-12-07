@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.59.6](https://github.com/anatolykoptev/go-engine/compare/v1.59.5...v1.59.6) (2026-12-07)
+
+
+### Fixed
+
+* **extract:** whitespace-only cite shells are removed with their anchor ([#157](https://github.com/anatolykoptev/go-engine/issues/157)) ([6a2dca0](https://github.com/anatolykoptev/go-engine/commit/6a2dca0fb7bd2ffe8f46cc8f27e2c39d3ffcbdf5))
+
 ## [1.59.5](https://github.com/anatolykoptev/go-engine/compare/v1.59.4...v1.59.5) (2026-12-07)
 
 
