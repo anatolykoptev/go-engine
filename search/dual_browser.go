@@ -10,10 +10,12 @@ import (
 	"time"
 
 	kithttputil "github.com/anatolykoptev/go-kit/httputil"
+	kitmetrics "github.com/anatolykoptev/go-kit/metrics"
 	stealth "github.com/anatolykoptev/go-stealth"
 
 	"github.com/anatolykoptev/go-engine/internal/chromehdr"
 	"github.com/anatolykoptev/go-engine/internal/safeurl"
+	"github.com/anatolykoptev/go-engine/metrics"
 )
 
 // dualBrowser tries primary BrowserDoer first; on transport error or quota-exhausted
@@ -27,6 +29,7 @@ type dualBrowser struct {
 	primary  BrowserDoer
 	fallback BrowserDoer
 	logger   *slog.Logger
+	m        *metrics.Registry
 }
 
 // newDualBrowser returns primary if fallback is nil (or typed nil); otherwise wraps both.
@@ -37,15 +40,28 @@ type dualBrowser struct {
 // typed-nil *stealth.BrowserClient; assigned to BrowserDoer it passed `== nil`,
 // then (*stealth.BrowserClient).Do(nil,...) panicked. See isNilInterface for details.
 func newDualBrowser(primary, fallback BrowserDoer) BrowserDoer {
-	return newDualBrowserWithLogger(primary, fallback, slog.Default())
+	return newDualBrowserCore(primary, fallback, slog.Default(), nil)
 }
 
 // newDualBrowserWithLogger is newDualBrowser with an injected logger (used in tests).
 func newDualBrowserWithLogger(primary, fallback BrowserDoer, logger *slog.Logger) BrowserDoer {
+	return newDualBrowserCore(primary, fallback, logger, nil)
+}
+
+// newDualBrowserWithMetrics is newDualBrowser wired to a metrics registry: every
+// fallback increments dual_browser_fallback_total{reason=<label>}. A nil registry
+// disables the counter (nil-safe).
+func newDualBrowserWithMetrics(primary, fallback BrowserDoer, m *metrics.Registry) BrowserDoer {
+	return newDualBrowserCore(primary, fallback, slog.Default(), m)
+}
+
+// newDualBrowserCore is the single construction path: the only typed-nil guard
+// and the only dualBrowser literal.
+func newDualBrowserCore(primary, fallback BrowserDoer, logger *slog.Logger, m *metrics.Registry) BrowserDoer {
 	if isNilInterface(fallback) {
 		return primary
 	}
-	return &dualBrowser{primary: primary, fallback: fallback, logger: logger}
+	return &dualBrowser{primary: primary, fallback: fallback, logger: logger, m: m}
 }
 
 // RequestHeaders describes the browser the primary doer presents, so the
@@ -71,6 +87,9 @@ func (d *dualBrowser) Do(method, url string, headers map[string]string, body io.
 	}
 
 	reason := fallbackReason(status, err)
+	if d.m != nil {
+		d.m.Incr(kitmetrics.Label(metricDualBrowserFallback, "reason", reason))
+	}
 	d.logger.Warn("dual_browser: primary failed, trying fallback",
 		slog.String("url", safeurl.ForLog(url)),
 		slog.Int("status", status),
@@ -86,8 +105,8 @@ func (d *dualBrowser) Do(method, url string, headers map[string]string, body io.
 //   - "407"     — proxy auth failed
 //   - "5xx"     — 502/503/504 (proxy gateway errors)
 //
-// These labels are logged as slog reason attrs and are candidates for a future
-// Prometheus counter (deferred to a followup PR — search/ lacks metrics plumbing).
+// These labels are logged as slog reason attrs and counted in
+// dual_browser_fallback_total{reason=<label>} when a metrics registry is wired.
 func fallbackReason(status int, err error) string {
 	if err != nil {
 		return "net_err"
