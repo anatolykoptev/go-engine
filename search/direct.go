@@ -307,6 +307,11 @@ func runSourceWithTimeout(srcCtx context.Context, label string, fn func(context.
 // but consistently returns zero usable results.
 const metricSourceResult = "source_result_total"
 
+// metricDualBrowserFallback counts dualBrowser fallbacks by bounded reason label
+// (net_err, 402, 407, 5xx): proxy-quota exhaustion and proxy-gateway failures
+// become alertable instead of log-only.
+const metricDualBrowserFallback = "dual_browser_fallback_total"
+
 // recordSourceResult increments the per-source outcome counter. Nil-safe.
 func recordSourceResult(m *metrics.Registry, source, outcome string) {
 	if m == nil {
@@ -358,7 +363,7 @@ func SearchDirect(ctx context.Context, cfg DirectConfig, query, language string)
 		slog.Bool("fallback_browser", cfg.FallbackBrowser != nil),
 	)
 
-	cfg.Browser = newDualBrowser(cfg.Browser, cfg.FallbackBrowser)
+	cfg.Browser = newDualBrowserWithMetrics(cfg.Browser, cfg.FallbackBrowser, cfg.Metrics)
 
 	perSrc := cfg.PerSourceTimeout
 	if perSrc == 0 {
