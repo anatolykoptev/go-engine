@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.59.5](https://github.com/anatolykoptev/go-engine/compare/v1.59.4...v1.59.5) (2026-12-07)
+
+
+### Fixed
+
+* **extract:** cite anchors match the dashed form only and leave no empty shells ([#151](https://github.com/anatolykoptev/go-engine/issues/151)) ([#154](https://github.com/anatolykoptev/go-engine/issues/154)) ([48a7ac4](https://github.com/anatolykoptev/go-engine/commit/48a7ac4113338578c0d9347f7b49b06ca8ce2907))
+
 ## [1.59.4](https://github.com/anatolykoptev/go-engine/compare/v1.59.3...v1.59.4) (2026-12-07)
 
 
