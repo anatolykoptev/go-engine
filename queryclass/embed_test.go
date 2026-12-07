@@ -369,10 +369,11 @@ func TestEmbedCentroidsBuiltOnce(t *testing.T) {
 // ctxEmbedder blocks inside Embed on its context: unlike topicEmbedder.hang,
 // it observes cancellation, so Close cancelling the warm-up is visible.
 type ctxEmbedder struct {
-	calls     atomic.Int32
-	started   chan struct{}
-	cancelled chan struct{}
-	startOnce sync.Once
+	calls      atomic.Int32
+	started    chan struct{}
+	cancelled  chan struct{}
+	startOnce  sync.Once
+	cancelOnce sync.Once
 }
 
 func newCtxEmbedder() *ctxEmbedder {
@@ -383,11 +384,7 @@ func (e *ctxEmbedder) Embed(ctx context.Context, _ []string) ([][]float32, error
 	e.calls.Add(1)
 	e.startOnce.Do(func() { close(e.started) })
 	<-ctx.Done()
-	select {
-	case <-e.cancelled:
-	default:
-		close(e.cancelled)
-	}
+	e.cancelOnce.Do(func() { close(e.cancelled) })
 	return nil, ctx.Err()
 }
 
@@ -414,6 +411,71 @@ func TestEmbedCloseCancelsInflightBuild(t *testing.T) {
 	}
 	if l.Ready() {
 		t.Error("ready despite the cancelled build")
+	}
+}
+
+// Mutation: putting context.Background() back in scoreShadow leaves the
+// shadow score running after Close, so cancelled never closes -> RED by
+// assertion, not a compile error.
+func TestEmbedCloseCancelsInflightShadowScore(t *testing.T) {
+	e := newCtxEmbedder()
+	l := NewEmbedLayer(e, WithWarmTimeout(longTimeout))
+	t.Cleanup(l.Close)
+	select {
+	case <-e.started:
+	case <-time.After(pollTimeout):
+		t.Fatal("embedder never started")
+	}
+	// ctxEmbedder never completes a warm-up; mark the layer ready anyway so
+	// shadow scoring is allowed and parks inside Embed, waiting on its ctx.
+	l.ready.Store(true)
+	reg := kitmetrics.NewRegistry()
+	Classify(context.Background(), Query{Text: abstainText}, WithEmbedder(l, EmbedShadow),
+		WithEmbedTimeout(longTimeout), WithMetrics(reg))
+	waitFor(t, "the shadow score to reach the embedder", func() bool { return e.calls.Load() >= 2 })
+	l.Close()
+	select {
+	case <-e.cancelled:
+	case <-time.After(fastReturn):
+		t.Fatal("Close did not cancel the in-flight shadow score")
+	}
+	if l.coolingDown() {
+		t.Error("layer shutdown started the embedder cooldown")
+	}
+	for k := range reg.Snapshot() {
+		if strings.HasPrefix(k, metricEmbedError) {
+			t.Errorf("layer shutdown counted as embed error: %s", k)
+		}
+	}
+	// The shadow goroutine must have exited within fastReturn and released
+	// its slot: with context.Background() back in scoreShadow it holds the
+	// slot for the whole per-query timeout instead. (cancelled alone cannot
+	// prove this: the warm-up build closes it too.)
+	deadline := time.After(fastReturn)
+	for range shadowMaxInflight {
+		select {
+		case l.shadow <- struct{}{}:
+		case <-deadline:
+			t.Fatal("the in-flight shadow score still held its slot after Close")
+		}
+	}
+}
+
+// Control for the ctx.Err() check at the top of the warm loop: with a failing
+// embedder and a tiny retry wait, no Embed may start once Close returns. The
+// select in warm is random, so this may not go red deterministically with the
+// check removed; run it -count=200 to shake.
+func TestEmbedNoEmbedAfterClose(t *testing.T) {
+	e := newTopicEmbedder()
+	e.setErr(errors.New("embedder down"))
+	l := NewEmbedLayer(e, WithWarmRetry(10*time.Millisecond))
+	t.Cleanup(l.Close)
+	waitFor(t, "a warm-up retry", func() bool { return e.calls.Load() >= 2 })
+	l.Close()
+	before := e.calls.Load()
+	time.Sleep(60 * time.Millisecond) // several retry waits
+	if got := e.calls.Load(); got != before {
+		t.Errorf("embedder calls = %d, want %d: the warm-up kept running after Close", got, before)
 	}
 }
 
