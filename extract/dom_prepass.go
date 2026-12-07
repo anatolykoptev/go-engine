@@ -43,9 +43,33 @@ func removeCitationRefs(doc *html.Node) {
 	}
 	walk(doc)
 	for _, n := range doomed {
-		if n.Parent != nil {
-			n.Parent.RemoveChild(n)
+		if n.Parent == nil {
+			continue
 		}
+		p := n.Parent // RemoveChild clears n.Parent, so keep the shell root
+		p.RemoveChild(n)
+		// Wikipedia reference-list backlinks wrap the anchor in <b>/<i>/<sup>
+		// shells; drop each one the removal left with no children.
+		removeEmptyShells(p)
+	}
+}
+
+// removeEmptyShells removes ancestor <sup>, <i> or <b> elements left with no
+// children, stopping at the first ancestor that still has content; no other
+// element is ever removed.
+func removeEmptyShells(n *html.Node) {
+	for n != nil && n.Parent != nil {
+		switch n.DataAtom {
+		case atom.Sup, atom.I, atom.B:
+		default:
+			return
+		}
+		if n.FirstChild != nil {
+			return
+		}
+		p := n.Parent // RemoveChild clears n.Parent, so step up before detaching
+		p.RemoveChild(n)
+		n = p
 	}
 }
 
@@ -59,7 +83,7 @@ func citationRef(el *html.Node) *html.Node {
 		return el
 	case el.DataAtom == atom.A:
 		h := attr(el, "href")
-		if strings.HasPrefix(h, "#cite_note") || strings.HasPrefix(h, "#cite_ref") {
+		if strings.HasPrefix(h, "#cite_note-") || strings.HasPrefix(h, "#cite_ref-") {
 			if p := el.Parent; p != nil && p.DataAtom == atom.Sup && nodeText(p) == nodeText(el) {
 				return p
 			}

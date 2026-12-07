@@ -185,6 +185,54 @@ func parseForTest(t *testing.T, s string) *html.Node {
 	return doc
 }
 
+// Wikipedia reference-list backlinks wrap the cite anchor in <b>/<i>/<sup>
+// shells; removing the anchor must remove the empty shells too.
+// Mutation: skip the removeEmptyShells call in removeCitationRefs -> the
+// empty-shell assertion goes RED.
+func TestPrepareDOM_CiteRefShellsRemoved(t *testing.T) {
+	src := `<html><body><ol>` +
+		`<li>Smith, J. <b><a href="#cite_ref-1">^</a></b> First reference.</li>` +
+		`<li>Jones, A. <sup><i><b><a href="#cite_ref-x_2-0">a</a></b></i></sup> Second reference.</li>` +
+		`</ol></body></html>`
+	doc := parseForTest(t, src)
+	prepareDOM(doc)
+	var buf strings.Builder
+	if err := html.Render(&buf, doc); err != nil {
+		t.Fatal(err)
+	}
+	got := buf.String()
+	for _, gone := range []string{"cite_ref", "<b>", "<i>", "<sup>"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("citation remnant %q in:\n%s", gone, got)
+		}
+	}
+	for _, want := range []string{"First reference.", "Second reference."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lost %q in:\n%s", want, got)
+		}
+	}
+}
+
+// Only the dashed form #cite_note-/ #cite_ref- is a citation anchor; a href
+// that merely starts with the same letters is an ordinary link.
+// Mutation: restore the bare prefixes in citationRef -> the href and text of
+// the #cite_reference link are dropped, assertions go RED.
+func TestPrepareDOM_NonDashedCiteHrefKept(t *testing.T) {
+	src := `<html><body><p>See the <a href="#cite_reference">reference section</a> and the <a href="#cite_notes">notes</a>.</p></body></html>`
+	doc := parseForTest(t, src)
+	prepareDOM(doc)
+	var buf strings.Builder
+	if err := html.Render(&buf, doc); err != nil {
+		t.Fatal(err)
+	}
+	got := buf.String()
+	for _, want := range []string{`href="#cite_reference"`, `href="#cite_notes"`, "reference section", "notes"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("pre-pass altered %q:\n%s", want, got)
+		}
+	}
+}
+
 func findFirst(n *html.Node, tag string) *html.Node {
 	if n.Type == html.ElementNode && n.Data == tag {
 		return n
