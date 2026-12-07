@@ -15,8 +15,8 @@ import (
 // provenance is gone, and "[4]" in prose is indistinguishable from arr[4].
 //
 //   - Citation references (<sup class="reference">, role="doc-noteref",
-//     <a href="#cite_note-...">) are removed, so a sentence reads as on the
-//     rendered page.
+//     <a href="#cite_note-...">, <a href="#cite_ref-...">) are removed, so a
+//     sentence reads as on the rendered page.
 //   - Key/value tables (an infobox, or a table whose every row is a
 //     th[scope=row] plus one td) become one <p>Key: Value</p> per row.
 //     Trafilatura otherwise flattens their cells into one separator-less run
@@ -57,11 +57,14 @@ func citationRef(el *html.Node) *html.Node {
 	case el.DataAtom == atom.Sup && hasClass(el, "reference"),
 		attr(el, "role") == "doc-noteref":
 		return el
-	case el.DataAtom == atom.A && strings.HasPrefix(attr(el, "href"), "#cite_note"):
-		if p := el.Parent; p != nil && p.DataAtom == atom.Sup && nodeText(p) == nodeText(el) {
-			return p
+	case el.DataAtom == atom.A:
+		h := attr(el, "href")
+		if strings.HasPrefix(h, "#cite_note") || strings.HasPrefix(h, "#cite_ref") {
+			if p := el.Parent; p != nil && p.DataAtom == atom.Sup && nodeText(p) == nodeText(el) {
+				return p
+			}
+			return el
 		}
-		return el
 	}
 	return nil
 }
