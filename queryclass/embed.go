@@ -114,7 +114,7 @@ func WithWarmRetry(d time.Duration) LayerOption {
 // (counted as not_ready), so a slow embedder never delays a search. Call Close
 // to stop the warm-up retries.
 func NewEmbedLayer(e Embedder, opts ...LayerOption) *EmbedLayer {
-	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // cancel is stored on the layer and run by Close
+	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancel is stored on the layer and run by Close, not deferred
 	l := &EmbedLayer{
 		e: e, now: time.Now, warmTO: defaultWarmTimeout, warmRetry: defaultWarmRetry,
 		shadow: make(chan struct{}, shadowMaxInflight), ctx: ctx, cancel: cancel,
@@ -141,15 +141,20 @@ func (l *EmbedLayer) Close() {
 
 func (l *EmbedLayer) warm() {
 	for {
+		if l.ctx.Err() != nil {
+			return // Close won the race with the retry timer: no more builds
+		}
 		ctx, cancel := context.WithTimeout(l.ctx, l.warmTO)
 		err := l.buildCentroids(ctx)
 		cancel()
 		if err == nil {
 			return
 		}
+		timer := time.NewTimer(l.warmRetry)
 		select {
-		case <-time.After(l.warmRetry):
+		case <-timer.C:
 		case <-l.ctx.Done():
+			timer.Stop() // Close leaves no timer pending for up to warmRetry
 			return
 		}
 	}
@@ -202,10 +207,11 @@ func applyEmbed(ctx context.Context, cfg *config, lower string, tags []TagScore)
 	return finalize(append(append([]TagScore(nil), tags...), TagScore{Tag: tag, Score: cos, Method: MethodEmbed}))
 }
 
-// scoreShadow scores in a goroutine of its own, off the request path. It uses a
-// background context (the request may end first), takes one of
-// shadowMaxInflight slots without blocking and drops the sample when none is
-// free.
+// scoreShadow scores in a goroutine of its own, off the request path. It
+// derives from the layer context, so Close ends an in-flight score (the
+// request may end first); that ending is the layer shutting down, handled as
+// errCallerGone. It takes one of shadowMaxInflight slots without blocking and
+// drops the sample when none is free.
 func (l *EmbedLayer) scoreShadow(cfg *config, lower string, rulesTag Tag) {
 	if !l.Ready() {
 		countEmbedError(cfg.metrics, errEmbedNotReady)
@@ -222,7 +228,7 @@ func (l *EmbedLayer) scoreShadow(cfg *config, lower string, rulesTag Tag) {
 	m, timeout := cfg.metrics, cfg.timeout
 	go func() {
 		defer func() { <-l.shadow }()
-		tag, _, err := l.score(context.Background(), lower, timeout)
+		tag, _, err := l.score(l.ctx, lower, timeout)
 		if err != nil {
 			countEmbedError(m, err)
 			return
