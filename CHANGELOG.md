@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.60.0](https://github.com/anatolykoptev/go-engine/compare/v1.59.7...v1.60.0) (2026-12-07)
+
+
+### Added
+
+* **search:** count dual-browser fallbacks by reason ([#162](https://github.com/anatolykoptev/go-engine/issues/162)) ([f852790](https://github.com/anatolykoptev/go-engine/commit/f852790f83f0c90be94d46fad00d60d42c6b3ba1))
+
 ## [1.59.7](https://github.com/anatolykoptev/go-engine/compare/v1.59.6...v1.59.7) (2026-12-07)
 
 
