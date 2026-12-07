@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.59.4](https://github.com/anatolykoptev/go-engine/compare/v1.59.3...v1.59.4) (2026-12-07)
+
+
+### Fixed
+
+* **search:** bound the Marginalia cache key with a hash of the normalised query ([#149](https://github.com/anatolykoptev/go-engine/issues/149)) ([801a326](https://github.com/anatolykoptev/go-engine/commit/801a326f1ef929dcba9206656c38671da070ae55))
+
 ## [1.59.3](https://github.com/anatolykoptev/go-engine/compare/v1.59.2...v1.59.3) (2026-12-07)
 
 
