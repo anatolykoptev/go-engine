@@ -10,7 +10,6 @@ import (
 	"time"
 
 	kithttputil "github.com/anatolykoptev/go-kit/httputil"
-	kitmetrics "github.com/anatolykoptev/go-kit/metrics"
 	stealth "github.com/anatolykoptev/go-stealth"
 
 	"github.com/anatolykoptev/go-engine/internal/chromehdr"
@@ -87,9 +86,7 @@ func (d *dualBrowser) Do(method, url string, headers map[string]string, body io.
 	}
 
 	reason := fallbackReason(status, err)
-	if d.m != nil {
-		d.m.Incr(kitmetrics.Label(metricDualBrowserFallback, "reason", reason))
-	}
+	recordDualBrowserFallback(d.m, reason)
 	d.logger.Warn("dual_browser: primary failed, trying fallback",
 		slog.String("url", safeurl.ForLog(url)),
 		slog.Int("status", status),
