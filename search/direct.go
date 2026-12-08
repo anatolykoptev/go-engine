@@ -331,6 +331,14 @@ const metricOxEscalation = "ox_escalation_total"
 // the ox-browser /fetch server in go-wowa exports under its own namespace.
 const metricOxInflight = "ox_browser_inflight"
 
+// recordDualBrowserFallback increments the dual-browser fallback counter. Nil-safe.
+func recordDualBrowserFallback(m *metrics.Registry, reason string) {
+	if m == nil {
+		return
+	}
+	m.Incr(kitmetrics.Label(metricDualBrowserFallback, "reason", reason))
+}
+
 // recordOxEscalation increments the ox-browser escalation outcome counter. Nil-safe.
 func recordOxEscalation(m *metrics.Registry, engine, outcome string) {
 	if m == nil {
@@ -345,7 +353,7 @@ func recordOxEscalation(m *metrics.Registry, engine, outcome string) {
 // leg was blocked or failed (DC-IP block, censorship degraded mode), which is
 // otherwise indistinguishable from a genuine zero-result fan-out.
 func SearchDirect(ctx context.Context, cfg DirectConfig, query, language string) ([]sources.Result, DirectStats) {
-	if cfg.Browser == nil {
+	if isNilInterface(cfg.Browser) {
 		slog.Info("search direct: browser nil, skipping all scrapers")
 		return nil, DirectStats{}
 	}

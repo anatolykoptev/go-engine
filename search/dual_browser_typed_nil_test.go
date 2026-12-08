@@ -33,8 +33,8 @@ func TestDualBrowser_TypedNilFallback_DoesNotPanic(t *testing.T) {
 // TestIsNilInterface_TypedNilPointer exercises the isNilInterface helper across
 // all cases that mattered for the prod panic fix.
 func TestIsNilInterface_TypedNilPointer(t *testing.T) {
-	var typedNilHTTPDoer *HTTPDoer     // typed nil pointer
-	var typedNilStubDoer *stubDoer     // another typed nil
+	var typedNilHTTPDoer *HTTPDoer                     // typed nil pointer
+	var typedNilStubDoer *stubDoer                     // another typed nil
 	var realValue BrowserDoer = &stubDoer{status: 200} // non-nil
 
 	cases := []struct {
