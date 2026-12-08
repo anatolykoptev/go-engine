@@ -132,7 +132,8 @@ func NewEmbedLayer(e Embedder, opts ...LayerOption) *EmbedLayer {
 func (l *EmbedLayer) Ready() bool { return l != nil && l.ready.Load() }
 
 // Close cancels an in-flight centroid build and stops the warm-up retries.
-// Scoring that already has centroids keeps working.
+// It also cancels in-flight shadow scores: their context derives from the
+// layer's. Scoring that already has centroids keeps working.
 func (l *EmbedLayer) Close() {
 	if l != nil {
 		l.stopOnce.Do(l.cancel)

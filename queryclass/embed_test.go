@@ -461,21 +461,27 @@ func TestEmbedCloseCancelsInflightShadowScore(t *testing.T) {
 	}
 }
 
-// Control for the ctx.Err() check at the top of the warm loop: with a failing
-// embedder and a tiny retry wait, no Embed may start once Close returns. The
-// select in warm is random, so this may not go red deterministically with the
-// check removed; run it -count=200 to shake.
+// Mutation: removing the l.ctx.Err() check at the top of warm makes this fail by assertion, on every run.
 func TestEmbedNoEmbedAfterClose(t *testing.T) {
-	e := newTopicEmbedder()
-	e.setErr(errors.New("embedder down"))
-	l := NewEmbedLayer(e, WithWarmRetry(10*time.Millisecond))
-	t.Cleanup(l.Close)
-	waitFor(t, "a warm-up retry", func() bool { return e.calls.Load() >= 2 })
+	// The layer is built the way NewEmbedLayer builds it, but with a nil
+	// embedder, so no warm goroutine of its own can interfere with the count.
+	ctx, cancel := context.WithCancel(context.Background())
+	l := &EmbedLayer{
+		now: time.Now, warmTO: longTimeout, warmRetry: time.Hour,
+		shadow: make(chan struct{}, shadowMaxInflight), ctx: ctx, cancel: cancel,
+	}
 	l.Close()
-	before := e.calls.Load()
-	time.Sleep(60 * time.Millisecond) // several retry waits
-	if got := e.calls.Load(); got != before {
-		t.Errorf("embedder calls = %d, want %d: the warm-up kept running after Close", got, before)
+	e := newTopicEmbedder()
+	l.e = e
+	l.warm() // a closed layer must return before reaching callEmbed
+	// callEmbed runs Embed in a goroutine of its own, which the select may
+	// abandon before it ran: give it a bounded window, then require 0 calls.
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if got := e.calls.Load(); got != 0 {
+			t.Fatalf("embedder calls = %d, want 0: warm reached the embedder after Close", got)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
