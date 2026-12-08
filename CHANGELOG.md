@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.60.1](https://github.com/anatolykoptev/go-engine/compare/v1.60.0...v1.60.1) (2026-12-08)
+
+
+### Changed
+
+* **imagesearch:** split parseYandexDataState into small helpers ([#165](https://github.com/anatolykoptev/go-engine/issues/165)) ([0ffa218](https://github.com/anatolykoptev/go-engine/commit/0ffa218f8e806f753cbc1c54b486f3f38f033881))
+
 ## [1.60.0](https://github.com/anatolykoptev/go-engine/compare/v1.59.7...v1.60.0) (2026-12-07)
 
 
