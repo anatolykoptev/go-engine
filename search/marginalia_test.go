@@ -379,12 +379,22 @@ func TestMarginalia_HTTPCallerNotExported(t *testing.T) {
 			continue
 		}
 		// The HTTP caller is the function whose body contains the
-		// api.marginalia.nu URL string literal.
+		// api.marginalia.nu URL string literal (today: the referer header)
+		// or references the marginaliaAPIBase var the request URL is built
+		// from. The var reference matters because the literal can be hoisted
+		// out of the function by an innocent refactor; keying on the literal
+		// alone would then match nothing and disarm the invariant.
 		var hasMarginaliaURL bool
 		ast.Inspect(fn, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
-			if ok && lit.Kind == token.STRING && strings.Contains(lit.Value, "api.marginalia.nu") {
-				hasMarginaliaURL = true
+			switch node := n.(type) {
+			case *ast.BasicLit:
+				if node.Kind == token.STRING && strings.Contains(node.Value, "api.marginalia.nu") {
+					hasMarginaliaURL = true
+				}
+			case *ast.Ident:
+				if node.Name == "marginaliaAPIBase" {
+					hasMarginaliaURL = true
+				}
 			}
 			return true
 		})
@@ -396,6 +406,7 @@ func TestMarginalia_HTTPCallerNotExported(t *testing.T) {
 			return
 		}
 	}
+	t.Fatal("HTTP caller not found: no function in marginalia.go contains the api.marginalia.nu literal, so the budget invariant is unguarded")
 }
 
 // TestRunMarginalia_SingleUpstreamRequestPerAcquire asserts one budget Acquire
