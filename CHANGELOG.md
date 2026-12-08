@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.60.2](https://github.com/anatolykoptev/go-engine/compare/v1.60.1...v1.60.2) (2026-12-08)
+
+
+### Changed
+
+* **search:** nil-safe dual-browser metric helper, gofmt the dual-browser tests, guard a nil primary ([#168](https://github.com/anatolykoptev/go-engine/issues/168)) ([34fbc62](https://github.com/anatolykoptev/go-engine/commit/34fbc6293a46e303e7078984a42566edb4c8716e))
+
 ## [1.60.1](https://github.com/anatolykoptev/go-engine/compare/v1.60.0...v1.60.1) (2026-12-08)
 
 
