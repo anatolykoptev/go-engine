@@ -124,3 +124,99 @@ func TestParseYandexDataState_viewerData(t *testing.T) {
 		t.Errorf("thumb = %q", r.Thumbnail)
 	}
 }
+
+func TestNormalizeYandexThumb(t *testing.T) {
+	tests := []struct {
+		name  string
+		thumb string
+		want  string
+	}{
+		{name: "protocol relative", thumb: "//cdn/x.jpg", want: "https://cdn/x.jpg"},
+		{name: "https unchanged", thumb: "https://a/b", want: "https://a/b"},
+		{name: "empty", thumb: "", want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := normalizeYandexThumb(tt.thumb); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestYandexResultsFromEntities(t *testing.T) {
+	entities := map[string]yandexEntity{
+		"empty": {OrigURL: ""},
+		"full": {
+			OrigURL:    "https://img.example/photo.jpg",
+			Image:      "//cdn.example/thumb.jpg",
+			OrigWidth:  640,
+			OrigHeight: 480,
+			Snippet: yandexSnippet{
+				Title:  "Photo",
+				Domain: "source.example",
+			},
+			URL: "/images/search?pos=0",
+		},
+	}
+
+	results := yandexResultsFromEntities(entities)
+	if len(results) != 1 {
+		t.Fatalf("got %d, want 1", len(results))
+	}
+	r := results[0]
+	if r.URL != "https://img.example/photo.jpg" {
+		t.Errorf("url = %q", r.URL)
+	}
+	if r.Thumbnail != "https://cdn.example/thumb.jpg" {
+		t.Errorf("thumb = %q", r.Thumbnail)
+	}
+	if r.Source != "https://source.example" {
+		t.Errorf("source = %q", r.Source)
+	}
+	if r.Title != "Photo" {
+		t.Errorf("title = %q", r.Title)
+	}
+	if r.Width != 640 || r.Height != 480 {
+		t.Errorf("dims = %dx%d", r.Width, r.Height)
+	}
+}
+
+func TestYandexResultsFromDups(t *testing.T) {
+	decoded := `{"viewerData":{"dups":[` +
+		`{"url":"","thumb":{"url":"//cdn.example/skipped.jpg"}},` +
+		`{"url":"https://img.example/a.jpg","w":300,"h":200,"title":"A","sourceUrl":"https://source.example/a","thumb":{"url":"//cdn.example/a.jpg"}}` +
+		`]}}`
+
+	results := yandexResultsFromDups(decoded)
+	if len(results) != 1 {
+		t.Fatalf("got %d, want 1", len(results))
+	}
+	r := results[0]
+	if r.URL != "https://img.example/a.jpg" {
+		t.Errorf("url = %q", r.URL)
+	}
+	if r.Thumbnail != "https://cdn.example/a.jpg" {
+		t.Errorf("thumb = %q", r.Thumbnail)
+	}
+	if r.Source != "https://source.example/a" {
+		t.Errorf("source = %q", r.Source)
+	}
+}
+
+func TestParseYandexDataState_continuesAfterEmptyState(t *testing.T) {
+	html := `<div data-state="{&quot;form&quot;:{}}"></div>` +
+		`<div data-state="{&quot;initialState&quot;:{&quot;serpList&quot;:{&quot;items&quot;:{&quot;entities&quot;:{&quot;one&quot;:{&quot;origUrl&quot;:&quot;https://img.example/second.jpg&quot;,&quot;image&quot;:&quot;//cdn.example/second.jpg&quot;,&quot;origWidth&quot;:100,&quot;origHeight&quot;:50,&quot;snippet&quot;:{&quot;title&quot;:&quot;Second&quot;,&quot;domain&quot;:&quot;source.example&quot;},&quot;url&quot;:&quot;/images/search?pos=0&quot;}}}}}}"></div>`
+
+	results := parseYandexDataState(html)
+	if len(results) != 1 {
+		t.Fatalf("got %d, want 1", len(results))
+	}
+	if results[0].URL != "https://img.example/second.jpg" {
+		t.Errorf("url = %q", results[0].URL)
+	}
+	if results[0].Title != "Second" {
+		t.Errorf("title = %q", results[0].Title)
+	}
+}

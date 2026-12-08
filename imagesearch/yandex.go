@@ -112,80 +112,96 @@ type yandexThumb struct {
 
 // parseYandexDataState finds the data-state block containing initialState.serpList
 // and extracts image results from entities.
-func parseYandexDataState(pageHTML string) []ImageResult { //nolint:gocognit,cyclop // relocated verbatim; complex Yandex JSON/HTML parser, refactor deferred
+func parseYandexDataState(pageHTML string) []ImageResult {
 	matches := dataStateRe.FindAllStringSubmatch(pageHTML, -1)
 
 	for _, m := range matches {
-		decoded := html.UnescapeString(m[1])
-
-		var state yandexState
-		if err := json.Unmarshal([]byte(decoded), &state); err != nil {
+		decoded, state, ok := decodeYandexDataState(m[1])
+		if !ok {
 			continue
 		}
 
 		entities := state.InitialState.SerpList.Items.Entities
-		if len(entities) == 0 { //nolint:nestif // relocated verbatim from go-stealth/imagesearch
-			// Try viewerData.dups path (alternative Yandex response format).
-			var viewerState yandexViewerState
-			if err := json.Unmarshal([]byte(decoded), &viewerState); err == nil {
-				if dups := viewerState.ViewerData.Dups; len(dups) > 0 {
-					var results []ImageResult
-					for _, d := range dups {
-						if d.URL == "" {
-							continue
-						}
-						thumb := d.Thumb.URL
-						if thumb != "" && strings.HasPrefix(thumb, "//") {
-							thumb = "https:" + thumb
-						}
-						results = append(results, ImageResult{
-							URL:       d.URL,
-							Thumbnail: thumb,
-							Source:    d.SourceURL,
-							Title:     d.Title,
-							Width:     d.W,
-							Height:    d.H,
-							Engine:    "yandex",
-						})
-					}
-					if len(results) > 0 {
-						return results
-					}
-				}
-			}
-			continue
+		if len(entities) > 0 {
+			return yandexResultsFromEntities(entities)
 		}
 
-		var results []ImageResult
-		for _, e := range entities {
-			if e.OrigURL == "" {
-				continue
-			}
-
-			thumb := e.Image
-			if thumb != "" && strings.HasPrefix(thumb, "//") {
-				thumb = "https:" + thumb
-			}
-
-			source := extractImgURL(e.URL)
-			if source == "" {
-				source = "https://" + e.Snippet.Domain
-			}
-
-			results = append(results, ImageResult{
-				URL:       e.OrigURL,
-				Thumbnail: thumb,
-				Source:    source,
-				Title:     e.Snippet.Title,
-				Width:     e.OrigWidth,
-				Height:    e.OrigHeight,
-				Engine:    "yandex",
-			})
+		if results := yandexResultsFromDups(decoded); len(results) > 0 {
+			return results
 		}
-		return results
 	}
 
 	return nil
+}
+
+// decodeYandexDataState decodes one HTML-escaped data-state value.
+func decodeYandexDataState(match string) (string, yandexState, bool) {
+	decoded := html.UnescapeString(match)
+
+	var state yandexState
+	if err := json.Unmarshal([]byte(decoded), &state); err != nil {
+		return "", yandexState{}, false
+	}
+	return decoded, state, true
+}
+
+// yandexResultsFromEntities maps serpList entities to image results.
+func yandexResultsFromEntities(entities map[string]yandexEntity) []ImageResult {
+	var results []ImageResult
+	for _, e := range entities {
+		if e.OrigURL == "" {
+			continue
+		}
+
+		source := extractImgURL(e.URL)
+		if source == "" {
+			source = "https://" + e.Snippet.Domain
+		}
+
+		results = append(results, ImageResult{
+			URL:       e.OrigURL,
+			Thumbnail: normalizeYandexThumb(e.Image),
+			Source:    source,
+			Title:     e.Snippet.Title,
+			Width:     e.OrigWidth,
+			Height:    e.OrigHeight,
+			Engine:    "yandex",
+		})
+	}
+	return results
+}
+
+// yandexResultsFromDups maps viewerData.dups to image results.
+func yandexResultsFromDups(decoded string) []ImageResult {
+	var viewerState yandexViewerState
+	if err := json.Unmarshal([]byte(decoded), &viewerState); err != nil {
+		return nil
+	}
+
+	var results []ImageResult
+	for _, d := range viewerState.ViewerData.Dups {
+		if d.URL == "" {
+			continue
+		}
+		results = append(results, ImageResult{
+			URL:       d.URL,
+			Thumbnail: normalizeYandexThumb(d.Thumb.URL),
+			Source:    d.SourceURL,
+			Title:     d.Title,
+			Width:     d.W,
+			Height:    d.H,
+			Engine:    "yandex",
+		})
+	}
+	return results
+}
+
+// normalizeYandexThumb converts protocol-relative thumbnail URLs to HTTPS.
+func normalizeYandexThumb(thumb string) string {
+	if thumb != "" && strings.HasPrefix(thumb, "//") {
+		return "https:" + thumb
+	}
+	return thumb
 }
 
 // extractImgURL extracts the img_url parameter from a Yandex relative URL.
