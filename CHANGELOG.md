@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.62.1](https://github.com/anatolykoptev/go-engine/compare/v1.62.0...v1.62.1) (2026-12-09)
+
+
+### Fixed
+
+* **llm:** align the Citation profile with the gate on stream-safe CGJ; drop the unreachable NBSP arm ([#181](https://github.com/anatolykoptev/go-engine/issues/181)) ([23f9325](https://github.com/anatolykoptev/go-engine/commit/23f9325f4b232d2e8c242209992141e4cd6a9fc8))
+
 ## [1.62.0](https://github.com/anatolykoptev/go-engine/compare/v1.61.0...v1.62.0) (2026-12-09)
 
 
