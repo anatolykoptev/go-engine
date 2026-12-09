@@ -14,7 +14,7 @@ import (
 // returns zero stats instead of building a wrapper whose Do dereferences the
 // nil primary.
 //
-// Mutation: restoring the unconditional newDualBrowserWithMetrics wrap makes this fail by assertion.
+// Mutation: in SearchDirect (search/direct.go) revert `isNilInterface(cfg.Browser)` to `cfg.Browser == nil` — the typed-nil primary then reaches the dual-browser wrapper and Do panics on the nil dereference, so this test fails.
 func TestSearchDirect_NilPrimaryWithFallbackDoesNotPanic(t *testing.T) {
 	// Typed nil: the interface is NOT == nil, so the pre-fix `cfg.Browser == nil`
 	// entry guard passed it through to the wrapper, and dualBrowser.Do panicked
