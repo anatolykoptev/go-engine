@@ -154,11 +154,8 @@ func normalizeFactText(s string) string {
 // this same function; the research profile stays the zero value.
 func normalizeFactTextOpts(s string, o MatchOpts) string {
 	if o.Citation {
+		// Lowercase comes later, after markup deletion: see below.
 		s = norm.NFKC.String(s)
-		// Full, context-sensitive lowercase like Python's str.lower() in the
-		// gate: İ becomes i + U+0307 (not a bare i) and a word-final Σ becomes
-		// ς (not σ), so a page the gate holds is never verified here.
-		s = cases.Lower(language.Und).String(s)
 		s = strings.Map(citationGateRune, s)
 	} else {
 		s = norm.NFC.String(s)
@@ -167,7 +164,18 @@ func normalizeFactTextOpts(s string, o MatchOpts) string {
 	}
 	if o.StripMarkup {
 		// Before whitespace collapse: the bullet rule is line-anchored.
-		s = stripFactMarkup(s)
+		s = stripFactMarkupChars(s)
+	}
+	if o.Citation {
+		// Full, context-sensitive lowercase like Python's str.lower() in the
+		// gate: İ becomes i + U+0307 (not a bare i) and a word-final Σ becomes
+		// ς (not σ). It runs after markup deletion and before punctuation
+		// spacing, the gate's own order, because the final-sigma rule reads
+		// the neighbouring letters ("ΟΣ**Α**" is οσα, not οςα).
+		s = cases.Lower(language.Und).String(s)
+	}
+	if o.StripMarkup {
+		s = stripPunctSpacing(s)
 	}
 	return strings.Join(strings.Fields(s), " ")
 }
@@ -179,19 +187,19 @@ func normalizeFactTextOpts(s string, o MatchOpts) string {
 // mid-line is a hyphen and stays.
 var factListBulletRe = regexp.MustCompile(`(?m)^[\s\p{Z}]*[-*+][\s\p{Z}]+`)
 
-// stripFactMarkup removes presentation residue the citation gate removed:
-// leading list bullets, the markdown characters of factMarkupChars, then
-// spaces around punctuation (which differ between renderings of the same
-// text). Only reachable via MatchOpts.StripMarkup.
-func stripFactMarkup(s string) string {
+// stripFactMarkupChars removes the presentation residue the citation gate
+// removed before it lowercases: leading list bullets and the markdown
+// characters of factMarkupChars. Only reachable via MatchOpts.StripMarkup;
+// stripPunctSpacing (spaces around punctuation, which differ between
+// renderings of the same text) follows it.
+func stripFactMarkupChars(s string) string {
 	s = factListBulletRe.ReplaceAllString(s, "")
-	s = strings.Map(func(r rune) rune {
+	return strings.Map(func(r rune) rune {
 		if strings.ContainsRune(factMarkupChars, r) {
 			return -1
 		}
 		return r
 	}, s)
-	return stripPunctSpacing(s)
 }
 
 // stripPunctSpacing deletes a whitespace run when the rune before or after

@@ -333,3 +333,23 @@ func TestCitationProfile_LowercaseMatchesGate(t *testing.T) {
 		})
 	}
 }
+
+// TestCitationProfile_LowercaseAfterMarkup: with StripMarkup the gate deletes
+// markdown characters BEFORE it lowercases, so the Σ in "ΟΣ**Α**" is not
+// word-final and lowers to σ (οσα), never ς. Oracle: cite_gate.py has_quote
+// = False for the ς quote, True for the σ quote.
+func TestCitationProfile_LowercaseAfterMarkup(t *testing.T) {
+	const page = "Ο λόγος ΟΣ**Α** ήταν σαφής και πλήρης"
+	h := NewHaystack(page, MatchOpts{Citation: true, StripMarkup: true})
+	if found, _ := h.Has("Ο λόγος οςα ήταν σαφής και πλήρης"); found {
+		t.Error("Citation+StripMarkup verified the final-sigma quote the gate holds")
+	}
+	if found, _ := h.Has("Ο λόγος οσα ήταν σαφής και πλήρης"); !found {
+		t.Error("Citation+StripMarkup held the quote the gate verifies")
+	}
+	const spaced = "Ο λόγος ΟΣ. Α ήταν σαφής και πλήρης ναι" // oracle norm: "ος.α ..."
+	h2 := NewHaystack(spaced, MatchOpts{Citation: true, StripMarkup: true})
+	if found, _ := h2.Has("Ο λόγος ος.α ήταν σαφής και πλήρης ναι"); !found {
+		t.Error("punctuation spacing must be removed after lowercase, as in the gate")
+	}
+}
