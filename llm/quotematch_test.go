@@ -72,7 +72,8 @@ func TestMatchQuote_SkillCases(t *testing.T) {
 // TestMatchQuote_EllipsisAloneTrimsParts: the separator is written with
 // spaces ("A ... B", "... B"); with Ellipsis alone the spaces must not become
 // part of the parts, or adjacent text and a leading/trailing separator fail.
-// Mutation: drop the strings.TrimSpace(part) in hasEllipsis and this fails.
+// Mutation: search the raw part instead of normalizeFactTextOpts(raw, ...) in
+// hasEllipsis and this fails.
 func TestMatchQuote_EllipsisAloneTrimsParts(t *testing.T) {
 	h := NewHaystack("Foo 4.2 shipped on 12 March 2026 and adds native support for widgets.", MatchOpts{Ellipsis: true})
 	for _, q := range []string{
