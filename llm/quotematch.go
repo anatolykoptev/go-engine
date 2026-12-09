@@ -21,6 +21,15 @@ type MatchOpts struct {
 	// spaces around punctuation. Applied to both the haystack and the
 	// quote — the exact rules the deep-research-local citation gate used.
 	StripMarkup bool
+	// Citation switches the normalizer to the citation gate's profile:
+	// NFKC compatibility folding (ligatures, full-width letters) plus the
+	// gate's small pair map (curly quotes, en/em dash, NBSP), and skips
+	// the research profile's ё→е and Unicode-digit-to-ASCII folds — the
+	// gate keeps ё distinct from е and ٣ distinct from 3, so a quote that
+	// differs from the page only by one of those is held, never a false
+	// OK. Set this for verify_quotes (T4 of the go-search port plan); the
+	// zero value stays the research verify path's profile.
+	Citation bool
 }
 
 // MinQuoteRunes is the minimum normalized quote length in runes for a quote
