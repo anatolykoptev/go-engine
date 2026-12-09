@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.62.0](https://github.com/anatolykoptev/go-engine/compare/v1.61.0...v1.62.0) (2026-12-09)
+
+
+### Added
+
+* **llm:** citation profile for MatchOpts (NFKC, no yo/digit fold) ([#178](https://github.com/anatolykoptev/go-engine/issues/178)) ([781a324](https://github.com/anatolykoptev/go-engine/commit/781a324d4d655d65a6b0128c1daeef0e98d6cd2a))
+
 ## [1.61.0](https://github.com/anatolykoptev/go-engine/compare/v1.60.2...v1.61.0) (2026-12-09)
 
 
