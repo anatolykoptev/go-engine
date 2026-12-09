@@ -161,9 +161,10 @@ func normalizeFactTextOpts(s string, o MatchOpts) string {
 
 // factListBulletRe matches a markdown list bullet at the start of a line:
 // optional whitespace, one of - * +, then whitespace; newlines count as
-// whitespace, exactly as in the citation gate's (?m)^\s*[-*+]\s+. A "-"
+// whitespace, Unicode spaces included, as in the citation gate's (?m)^\s*[-*+]\s+
+// under Python's Unicode \s. A "-"
 // mid-line is a hyphen and stays.
-var factListBulletRe = regexp.MustCompile(`(?m)^\s*[-*+]\s+`)
+var factListBulletRe = regexp.MustCompile(`(?m)^[\s\p{Z}]*[-*+][\s\p{Z}]+`)
 
 // stripFactMarkup removes presentation residue the citation gate removed:
 // leading list bullets, the markdown characters of factMarkupChars, then

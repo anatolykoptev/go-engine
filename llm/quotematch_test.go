@@ -109,6 +109,7 @@ func TestMatchQuote_CitationGateParity(t *testing.T) {
 		{"real_separator_still_splits", "The committee approved the budget ... the motion passed unanimously", true},
 		// A bullet marker alone on its line, newline in the whitespace run.
 		{"bullet_across_newline", "-\nThe committee approved the budget after discussion", true},
+		{"bullet_with_unicode_space", "-\u2003The committee approved the budget after discussion", true},
 		// Roman numeral is a word character (Unicode number), so the spaces
 		// around it are kept and a fused spelling is a different text.
 		{"unicode_number_keeps_spaces", "Appendix \u2167 describes the procedure", true},
