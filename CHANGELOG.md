@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.61.0](https://github.com/anatolykoptev/go-engine/compare/v1.60.2...v1.61.0) (2026-12-09)
+
+
+### Added
+
+* **llm:** exported quote matcher (MatchOpts, Haystack) for citation gates ([#173](https://github.com/anatolykoptev/go-engine/issues/173)) ([fc5c00e](https://github.com/anatolykoptev/go-engine/commit/fc5c00e1ae82e31f6acf98b639018513e628caa6))
+
 ## [1.60.2](https://github.com/anatolykoptev/go-engine/compare/v1.60.1...v1.60.2) (2026-12-08)
 
 
