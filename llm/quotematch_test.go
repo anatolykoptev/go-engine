@@ -309,6 +309,37 @@ func TestCitationProfile_GatePairs(t *testing.T) {
 	}
 }
 
+// TestCitationProfile_StreamSafeCGJMatchesGate pins the one place where
+// x/text NFKC is not Python NFKC: x/text keeps text stream-safe by inserting
+// U+034F after 30 consecutive non-starters, while the gate does not. Oracle:
+// cite_gate.py has_quote = True for the plain pair and False when exactly one
+// side carries the literal CGJ. Mutation: restore a bare norm.NFKC.String in
+// the Citation branch and both false rows fail by assertion (x/text inserts
+// the same CGJ into both sides, so they verify).
+func TestCitationProfile_StreamSafeCGJMatchesGate(t *testing.T) {
+	const cgj = "\u034f"
+	plain := "e" + strings.Repeat("\u0301", 31)
+	withCGJ := "e" + strings.Repeat("\u0301", 30) + cgj + "\u0301"
+	plainPage := "prefix " + plain + " suffix"
+	cgjPage := "prefix " + withCGJ + " suffix"
+	cases := []struct {
+		name, page, quote string
+		want              bool
+	}{
+		{"plain text", plainPage, plain, true},
+		{"literal CGJ in quote", plainPage, withCGJ, false},
+		{"literal CGJ in page", cgjPage, plain, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			found, reason := NewHaystack(tc.page, MatchOpts{Citation: true}).Has(tc.quote)
+			if found != tc.want {
+				t.Errorf("Citation Has = (%t, %q), want found=%t", found, reason, tc.want)
+			}
+		})
+	}
+}
+
 // TestCitationProfile_LowercaseMatchesGate: Python's str.lower() is full and
 // context-sensitive (İ -> i + U+0307, word-final Σ -> ς); Go's simple
 // lowercase is not, so without the cases.Lower branch a page the gate holds

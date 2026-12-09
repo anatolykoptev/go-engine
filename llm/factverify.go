@@ -155,7 +155,7 @@ func normalizeFactText(s string) string {
 func normalizeFactTextOpts(s string, o MatchOpts) string {
 	if o.Citation {
 		// Lowercase comes later, after markup deletion: see below.
-		s = norm.NFKC.String(s)
+		s = normalizeCitationNFKC(s)
 		s = strings.Map(citationGateRune, s)
 	} else {
 		s = norm.NFC.String(s)
@@ -178,6 +178,24 @@ func normalizeFactTextOpts(s string, o MatchOpts) string {
 		s = stripPunctSpacing(s)
 	}
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// citationCGJ is significant input to the Python gate: a literal one stays in
+// the normalized text. x/text's NFKC is stream-safe and inserts one after 30
+// consecutive non-starters, which Python's unicodedata.normalize does not.
+const citationCGJ = "\u034f"
+
+// normalizeCitationNFKC applies NFKC without the stream-safe CGJs x/text
+// inserts. A literal CGJ is a normalization boundary (ccc=0, no composition
+// or reordering across it), so splitting there does not change NFKC; every
+// CGJ produced inside a piece is x/text's insertion and is deleted, while the
+// literal boundary CGJs are joined back exactly where the input carried them.
+func normalizeCitationNFKC(s string) string {
+	parts := strings.Split(s, citationCGJ)
+	for i := range parts {
+		parts[i] = strings.ReplaceAll(norm.NFKC.String(parts[i]), citationCGJ, "")
+	}
+	return strings.Join(parts, citationCGJ)
 }
 
 // factListBulletRe matches a markdown list bullet at the start of a line:
@@ -234,12 +252,12 @@ func stripPunctSpacing(s string) string {
 }
 
 // citationGateRune is the citation gate's PAIRS map (cite_gate.py): curly
-// single/double quotes to ASCII, en/em dash to hyphen, NBSP to space. It is
-// deliberately narrower than factNormalizeRune: no ё→е fold, no digit fold,
-// no «»/‚/„ or zero-width mappings — the gate keeps those distinct, and a
-// citation profile must match the gate it was ported from, nothing wider.
-// NFKC has already turned NBSP into a plain space, so the NBSP pair is belt
-// and braces. Only reachable via MatchOpts.Citation.
+// single/double quotes to ASCII and en/em dash to hyphen. It is deliberately
+// narrower than factNormalizeRune: no ё→е fold, no digit fold, no «»/‚/„ or
+// zero-width mappings — the gate keeps those distinct, and a citation profile
+// must match the gate it was ported from, nothing wider. The gate's NBSP pair
+// needs no arm here because NFKC has already turned NBSP into a plain space.
+// Only reachable via MatchOpts.Citation.
 func citationGateRune(r rune) rune {
 	switch r {
 	case '\u2018', '\u2019': // ‘ ’
@@ -248,8 +266,6 @@ func citationGateRune(r rune) rune {
 		return '"'
 	case '\u2013', '\u2014': // – —
 		return '-'
-	case '\u00a0': // NBSP
-		return ' '
 	}
 	return r
 }
