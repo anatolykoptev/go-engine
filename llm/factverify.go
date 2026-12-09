@@ -8,6 +8,8 @@ import (
 
 	"github.com/anatolykoptev/go-engine/sources"
 	kitmetrics "github.com/anatolykoptev/go-kit/metrics"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -153,7 +155,10 @@ func normalizeFactText(s string) string {
 func normalizeFactTextOpts(s string, o MatchOpts) string {
 	if o.Citation {
 		s = norm.NFKC.String(s)
-		s = strings.ToLower(s)
+		// Full, context-sensitive lowercase like Python's str.lower() in the
+		// gate: İ becomes i + U+0307 (not a bare i) and a word-final Σ becomes
+		// ς (not σ), so a page the gate holds is never verified here.
+		s = cases.Lower(language.Und).String(s)
 		s = strings.Map(citationGateRune, s)
 	} else {
 		s = norm.NFC.String(s)

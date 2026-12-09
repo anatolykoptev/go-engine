@@ -297,7 +297,8 @@ func TestCitationProfile_GatePairs(t *testing.T) {
 	}
 	const guillemetPage = "Committee issued the \u00abfinal report\u00bb at once today"
 	const guillemetQuote = "Committee issued the \"final report\" at once today" // oracle: False
-	if found, reason := cit.Has(guillemetQuote); found || reason != HeldQuoteNotInSource {
+	guillemetCit := NewHaystack(guillemetPage, MatchOpts{Citation: true})
+	if found, reason := guillemetCit.Has(guillemetQuote); found || reason != HeldQuoteNotInSource {
 		t.Errorf("Citation Has(«» page, ASCII quote) = (%t, %q), want (false, %q) — «» is not in the gate's pair map",
 			found, reason, HeldQuoteNotInSource)
 	}
@@ -305,5 +306,30 @@ func TestCitationProfile_GatePairs(t *testing.T) {
 	if found, reason := zero.Has(guillemetQuote); !found || reason != "" {
 		t.Errorf("zero-opts Has(«» page) = (%t, %q), want (true, \"\") — research rune map folds «»",
 			found, reason)
+	}
+}
+
+// TestCitationProfile_LowercaseMatchesGate: Python's str.lower() is full and
+// context-sensitive (İ -> i + U+0307, word-final Σ -> ς); Go's simple
+// lowercase is not, so without the cases.Lower branch a page the gate holds
+// verified here. Oracle: cite_gate.py has_quote = False for both pairs, and
+// True for the exact-case twins.
+func TestCitationProfile_LowercaseMatchesGate(t *testing.T) {
+	cases := []struct {
+		name, page, quote string
+		want              bool
+	}{
+		{"dotted capital I held", "The official İstanbul report was published today", "The official Istanbul report was published today", false},
+		{"dotted capital I exact", "The official İstanbul report was published today", "The official İstanbul report was published today", true},
+		{"final sigma held", "Ο λόγος ΟΣ ήταν σαφής και πλήρης", "Ο λόγος οσ ήταν σαφής και πλήρης", false},
+		{"final sigma exact", "Ο λόγος ΟΣ ήταν σαφής και πλήρης", "Ο λόγος ος ήταν σαφής και πλήρης", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			found, _ := NewHaystack(c.page, MatchOpts{Citation: true}).Has(c.quote)
+			if found != c.want {
+				t.Errorf("Citation Has = %t, want %t", found, c.want)
+			}
+		})
 	}
 }
