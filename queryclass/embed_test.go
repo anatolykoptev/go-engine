@@ -461,27 +461,41 @@ func TestEmbedCloseCancelsInflightShadowScore(t *testing.T) {
 	}
 }
 
-// Mutation: removing the l.ctx.Err() check at the top of warm makes this fail by assertion, on every run.
+// signalEmbedder wraps topicEmbedder and closes called the first time Embed
+// runs, so a warm goroutine that reaches the embedder after Close is caught
+// the moment it is scheduled, not on a poll deadline.
+type signalEmbedder struct {
+	*topicEmbedder
+	called chan struct{}
+	once   sync.Once
+}
+
+func (e *signalEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	e.once.Do(func() { close(e.called) })
+	return e.topicEmbedder.Embed(ctx, texts)
+}
+
+// Pins: a closed layer's warm returns without calling the embedder.
+// NewEmbedLayer (nil embedder: no warm goroutine of its own) shares the
+// constructor's initialisation, so the fixture cannot diverge from production.
+// Mutation: removing the l.ctx.Err() check at the top of warm makes this fail
+// by assertion on every run: the signalEmbedder fires as soon as the embed
+// goroutine runs, and the calls check backs it up.
 func TestEmbedNoEmbedAfterClose(t *testing.T) {
-	// The layer is built the way NewEmbedLayer builds it, but with a nil
-	// embedder, so no warm goroutine of its own can interfere with the count.
-	ctx, cancel := context.WithCancel(context.Background())
-	l := &EmbedLayer{
-		now: time.Now, warmTO: longTimeout, warmRetry: time.Hour,
-		shadow: make(chan struct{}, shadowMaxInflight), ctx: ctx, cancel: cancel,
-	}
+	l := NewEmbedLayer(nil, WithWarmTimeout(longTimeout), WithWarmRetry(time.Hour))
 	l.Close()
-	e := newTopicEmbedder()
+	e := &signalEmbedder{topicEmbedder: newTopicEmbedder(), called: make(chan struct{})}
 	l.e = e
 	l.warm() // a closed layer must return before reaching callEmbed
-	// callEmbed runs Embed in a goroutine of its own, which the select may
-	// abandon before it ran: give it a bounded window, then require 0 calls.
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if got := e.calls.Load(); got != 0 {
-			t.Fatalf("embedder calls = %d, want 0: warm reached the embedder after Close", got)
-		}
-		time.Sleep(5 * time.Millisecond)
+	// callEmbed runs Embed in a goroutine of its own: wait for the signal
+	// instead of polling, then require 0 calls.
+	select {
+	case <-e.called:
+		t.Fatal("embedder called after Close: warm reached the embedder")
+	case <-time.After(fastReturn):
+	}
+	if got := e.calls.Load(); got != 0 {
+		t.Fatalf("embedder calls = %d, want 0: warm reached the embedder after Close", got)
 	}
 }
 
