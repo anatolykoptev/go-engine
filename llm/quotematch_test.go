@@ -45,7 +45,7 @@ func TestMatchQuote_SkillCases(t *testing.T) {
 		{"ellipsis_off_is_literal", NewHaystack(skillPage, MatchOpts{StripMarkup: true}),
 			"Foo 4.2 shipped ... native support for widgets", false, HeldQuoteNotInSource},
 		// A quote whose parts are all empty never matches, however long.
-		{"ellipsis_all_parts_empty", h, strings.Repeat("x", MinQuoteRunes) + " ... ", false, HeldQuoteNotInSource},
+		{"ellipsis_all_parts_empty", h, strings.Repeat("...", MinQuoteRunes), false, HeldQuoteNotInSource},
 		{"bullet_matches_with_strip_markup", h, "Foo 4.2 also ships a dark mode for small screens", true, ""},
 		// A leading bullet never blocks a substring match anyway (the quote
 		// does not carry it); StripMarkup matters for emphasis, not bullets.
@@ -87,6 +87,38 @@ func TestMatchQuote_EllipsisAloneTrimsParts(t *testing.T) {
 	}
 	if found, _ := h.Has("native support for widgets ... Foo 4.2 shipped on 12 March 2026"); found {
 		t.Error("parts in wrong order matched")
+	}
+}
+
+// TestMatchQuote_CitationGateParity pins the places where normalizing the
+// quote before splitting it, or a narrower bullet or word-character class,
+// would diverge from the citation gate (cite_gate.py norm/has_quote).
+// Mutation: split the normalized quote instead of the raw one in hasEllipsis
+// and the fused-separator case fails (a false OK).
+func TestMatchQuote_CitationGateParity(t *testing.T) {
+	page := "The committee approved the budget after discussion the motion passed unanimously. Appendix \u2167 describes the procedure"
+	both := NewHaystack(page, MatchOpts{Ellipsis: true, StripMarkup: true})
+	cases := []struct {
+		name  string
+		quote string
+		want  bool
+	}{
+		// "*" is stripped AFTER the split, so ".*.." never becomes a separator.
+		{"fused_separator_is_not_a_separator", "The committee approved the budget.*..the motion passed unanimously", false},
+		{"real_separator_still_splits", "The committee approved the budget ... the motion passed unanimously", true},
+		// A bullet marker alone on its line, newline in the whitespace run.
+		{"bullet_across_newline", "-\nThe committee approved the budget after discussion", true},
+		// Roman numeral is a word character (Unicode number), so the spaces
+		// around it are kept and a fused spelling is a different text.
+		{"unicode_number_keeps_spaces", "Appendix \u2167 describes the procedure", true},
+		{"unicode_number_fused_spelling", "Appendix\u2167describes the procedure", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if found, reason := both.Has(tc.quote); found != tc.want {
+				t.Errorf("Has(%q) = (%t, %q), want found=%t", tc.quote, found, reason, tc.want)
+			}
+		})
 	}
 }
 

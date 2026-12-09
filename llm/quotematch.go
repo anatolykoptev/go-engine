@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -57,7 +58,7 @@ func (h Haystack) Has(quote string) (found bool, reason string) {
 		return false, HeldQuoteTooShort
 	}
 	if h.opts.Ellipsis {
-		if h.hasEllipsis(q) {
+		if h.hasEllipsis(quote) {
 			return true, ""
 		}
 		return false, HeldQuoteNotInSource
@@ -68,19 +69,22 @@ func (h Haystack) Has(quote string) (found bool, reason string) {
 	return false, HeldQuoteNotInSource
 }
 
+// quoteSeparatorRe is the citation gate's split rule: "..." or "…", found in
+// the quote AS WRITTEN. Splitting after normalization would let markup
+// stripping fuse characters into a separator ("budget.*..the" -> "...") or
+// shift a literal period across one.
+var quoteSeparatorRe = regexp.MustCompile(`\.\.\.|…`)
+
 // hasEllipsis matches a quote whose "..." / "…" parts must each appear in
-// the haystack at or after the end of the previous part. q is already
-// normalized; empty parts are skipped (a quote may legitimately start or
-// end with a separator).
-func (h Haystack) hasEllipsis(q string) bool {
-	parts := strings.Split(strings.ReplaceAll(q, "…", "..."), "...")
+// the haystack at or after the end of the previous part. The raw quote is
+// split first and each part is normalized on its own (so a part never
+// carries the spaces the separator was written with); empty parts are
+// skipped, and a quote with no non-empty part never matches.
+func (h Haystack) hasEllipsis(rawQuote string) bool {
 	pos := 0
 	matched := false
-	for _, part := range parts {
-		// Trim the spaces the separator was written with ("A ... B"): the
-		// citation gate normalizes each part on its own, so a part never
-		// carries edge whitespace, with or without StripMarkup.
-		part = strings.TrimSpace(part)
+	for _, raw := range quoteSeparatorRe.Split(rawQuote, -1) {
+		part := normalizeFactTextOpts(raw, h.opts)
 		if part == "" {
 			continue
 		}
@@ -103,9 +107,9 @@ const factMarkupChars = "`*_#>|"
 func isFactSpace(r rune) bool { return unicode.IsSpace(r) }
 
 // isFactPunct reports whether r is punctuation-like for spacing purposes:
-// neither a letter, a digit, nor whitespace. This is the Go reading of the
+// neither a letter, a number (any Unicode N category), nor whitespace. This is the Go reading of the
 // citation gate's [^\w\s] class (word characters are letters, digits and
 // underscore; markup characters are already deleted by then).
 func isFactPunct(r rune) bool {
-	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !isFactSpace(r)
+	return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !isFactSpace(r)
 }
