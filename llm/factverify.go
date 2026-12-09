@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/anatolykoptev/go-engine/sources"
 	kitmetrics "github.com/anatolykoptev/go-kit/metrics"
@@ -68,14 +67,16 @@ func (c *Client) verifyFacts(facts []FactItem, results []sources.Result, content
 	if len(facts) == 0 {
 		return
 	}
-	haystacks := make(map[int]string, len(results))
+	// Zero MatchOpts: the research verify path is the verbatim matcher
+	// with no ellipsis or markup stripping (TestVerifyFacts_ZeroOptsUnchanged).
+	haystacks := make(map[int]Haystack, len(results))
 	for i, r := range results {
 		h := contents[r.URL]
 		if h == "" {
 			h = r.Content
 		}
 		if h != "" {
-			haystacks[i+1] = normalizeFactText(h)
+			haystacks[i+1] = NewHaystack(h, MatchOpts{})
 		}
 	}
 	for i := range facts {
@@ -93,7 +94,7 @@ func (c *Client) verifyFacts(facts []FactItem, results []sources.Result, content
 // verifyFact runs the hold checks in order and returns the fact's status.
 // First failure wins: no_quote → bad_source_index → quote_too_short →
 // quote_not_in_source → number_not_in_quote → verified.
-func verifyFact(f *FactItem, numSources int, haystacks map[int]string) (string, string) {
+func verifyFact(f *FactItem, numSources int, haystacks map[int]Haystack) (string, string) {
 	if strings.TrimSpace(f.Quote) == "" {
 		return FactStatusHeld, HeldNoQuote
 	}
@@ -107,15 +108,19 @@ func verifyFact(f *FactItem, numSources int, haystacks map[int]string) (string, 
 	if !valid {
 		return FactStatusHeld, HeldBadSourceIndex
 	}
-	quote := normalizeFactText(f.Quote)
-	if utf8.RuneCountInString(quote) < minFactQuoteLen {
+	// One matcher for the whole package: Has applies the min-length rule
+	// and the match; zero opts reproduce the old verdicts. The length check
+	// runs first and standalone, as before: it holds even when no cited
+	// source produced a haystack.
+	if (MatchOpts{}).quoteTooShort(f.Quote) {
 		return FactStatusHeld, HeldQuoteTooShort
 	}
 	found := false
 	for _, idx := range f.Sources {
-		if h, ok := haystacks[idx]; ok && strings.Contains(h, quote) {
-			found = true
-			break
+		if h, ok := haystacks[idx]; ok {
+			if found, _ = h.Has(f.Quote); found {
+				break
+			}
 		}
 	}
 	if !found {
@@ -133,12 +138,76 @@ func verifyFact(f *FactItem, numSources int, haystacks map[int]string) (string, 
 // to ASCII ' and ", maps en/em dash and minus sign to -, maps ё→е (a common
 // Russian spelling drift), deletes soft hyphens and zero-width chars, maps
 // NBSP/narrow-NBSP/thin space to a plain space (strings.Fields already
-// collapses every Unicode White_Space run), and trims.
+// collapses every Unicode White_Space run), and trims. The zero MatchOpts
+// path; see normalizeFactTextOpts for the markup-stripping extension.
 func normalizeFactText(s string) string {
+	return normalizeFactTextOpts(s, MatchOpts{})
+}
+
+// normalizeFactTextOpts is the ONE normalizer of the package: every quote
+// and haystack string — the verify path and the exported matcher alike —
+// goes through here, so MatchOpts only ever widens or narrows the same
+// canonical form, never forks it.
+func normalizeFactTextOpts(s string, o MatchOpts) string {
 	s = norm.NFC.String(s)
 	s = strings.ToLower(s)
 	s = strings.Map(factNormalizeRune, s)
+	if o.StripMarkup {
+		// Before whitespace collapse: the bullet rule is line-anchored.
+		s = stripFactMarkup(s)
+	}
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// factListBulletRe matches a markdown list bullet at the start of a line:
+// optional horizontal whitespace, one of - * +, then whitespace. A "-"
+// mid-line is a hyphen and stays.
+var factListBulletRe = regexp.MustCompile(`(?m)^[^\S\n]*[-*+][^\S\n]+`)
+
+// stripFactMarkup removes presentation residue the citation gate removed:
+// leading list bullets, the markdown characters of factMarkupChars, then
+// spaces around punctuation (which differ between renderings of the same
+// text). Only reachable via MatchOpts.StripMarkup.
+func stripFactMarkup(s string) string {
+	s = factListBulletRe.ReplaceAllString(s, "")
+	s = strings.Map(func(r rune) rune {
+		if strings.ContainsRune(factMarkupChars, r) {
+			return -1
+		}
+		return r
+	}, s)
+	return stripPunctSpacing(s)
+}
+
+// stripPunctSpacing deletes a whitespace run when the rune before or after
+// it is punctuation-like: "report , says" → "report,says". Whitespace runs
+// between two words are kept.
+func stripPunctSpacing(s string) string {
+	rs := []rune(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	prev := rune(0)
+	for i := 0; i < len(rs); {
+		if !isFactSpace(rs[i]) {
+			b.WriteRune(rs[i])
+			prev = rs[i]
+			i++
+			continue
+		}
+		j := i
+		for j < len(rs) && isFactSpace(rs[j]) {
+			j++
+		}
+		nextIsPunct := j < len(rs) && isFactPunct(rs[j])
+		prevIsPunct := b.Len() > 0 && isFactPunct(prev)
+		if !nextIsPunct && !prevIsPunct {
+			for k := i; k < j; k++ {
+				b.WriteRune(rs[k])
+			}
+		}
+		i = j
+	}
+	return b.String()
 }
 
 // factNormalizeRune maps one rune during normalization. Returning -1 deletes.
