@@ -77,6 +77,10 @@ func (h Haystack) hasEllipsis(q string) bool {
 	pos := 0
 	matched := false
 	for _, part := range parts {
+		// Trim the spaces the separator was written with ("A ... B"): the
+		// citation gate normalizes each part on its own, so a part never
+		// carries edge whitespace, with or without StripMarkup.
+		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
