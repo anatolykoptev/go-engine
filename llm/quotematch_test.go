@@ -204,3 +204,106 @@ func TestVerifyFacts_ZeroOptsUnchanged(t *testing.T) {
 		})
 	}
 }
+
+// The page/quote strings in the TestCitationProfile_* cases below come
+// straight from the citation gate oracle: cite_gate.py's norm/has_quote
+// (deep-research-local) was run on each pair and its verdict is the
+// expected Citation verdict, so the tests pin the ported gate, not a guess.
+
+// TestCitationProfile_YoNotFolded: the gate keeps ё distinct from е, so a
+// quote written with е against a page with ё is held under Citation, while
+// the research profile (zero opts) folds ё→е and verifies. Mutation: drop
+// the Citation branch of normalizeFactTextOpts and this fails on the
+// Citation verdict (a false OK).
+func TestCitationProfile_YoNotFolded(t *testing.T) {
+	const page = "Ёжик зелёный и весёлый живёт в старом лесу"
+	const plainQuote = "Ежик зеленый и веселый живет в старом лесу" // oracle: has_quote = False
+	const exactQuote = "Ёжик зелёный и весёлый живёт в старом лесу" // oracle: has_quote = True
+	cit := NewHaystack(page, MatchOpts{Citation: true})
+	if found, reason := cit.Has(plainQuote); found || reason != HeldQuoteNotInSource {
+		t.Errorf("Citation Has(е-quote) = (%t, %q), want (false, %q) — ё must stay distinct",
+			found, reason, HeldQuoteNotInSource)
+	}
+	if found, reason := cit.Has(exactQuote); !found || reason != "" {
+		t.Errorf("Citation Has(ё-exact quote) = (%t, %q), want (true, \"\")", found, reason)
+	}
+	zero := NewHaystack(page, MatchOpts{})
+	if found, reason := zero.Has(plainQuote); !found || reason != "" {
+		t.Errorf("zero-opts Has(е-quote) = (%t, %q), want (true, \"\") — research profile folds ё→е",
+			found, reason)
+	}
+}
+
+// TestCitationProfile_DigitsNotFolded: the gate keeps ٣ distinct from 3 (no
+// Unicode-digit-to-ASCII fold), so an ASCII-digit quote against an
+// Arabic-Indic-digit page is held under Citation, while the research
+// profile's digit fold verifies it. Mutation: drop the Citation branch and
+// this fails on the Citation verdict (a false OK).
+func TestCitationProfile_DigitsNotFolded(t *testing.T) {
+	const page = "Отчёт за ٣ квартал показал рост на ١٥ процентов"
+	const arabicQuote = "Отчёт за 3 квартал показал рост на 15 процентов" // oracle: has_quote = False
+	const asciiPage = "Отчёт за 3 квартал показал рост на 15 процентов"   // oracle: has_quote = True
+	cit := NewHaystack(page, MatchOpts{Citation: true})
+	if found, reason := cit.Has(arabicQuote); found || reason != HeldQuoteNotInSource {
+		t.Errorf("Citation Has(ASCII-digit quote) = (%t, %q), want (false, %q) — digits must stay distinct",
+			found, reason, HeldQuoteNotInSource)
+	}
+	asciiCit := NewHaystack(asciiPage, MatchOpts{Citation: true})
+	if found, reason := asciiCit.Has(arabicQuote); !found || reason != "" {
+		t.Errorf("Citation Has(ASCII both) = (%t, %q), want (true, \"\")", found, reason)
+	}
+	zero := NewHaystack(page, MatchOpts{})
+	if found, reason := zero.Has(arabicQuote); !found || reason != "" {
+		t.Errorf("zero-opts Has(ASCII-digit quote) = (%t, %q), want (true, \"\") — research profile folds digits",
+			found, reason)
+	}
+}
+
+// TestCitationProfile_NFKCCompatibility: the gate NFKC-folds compatibility
+// forms, so a page with the ﬁ ligature and full-width letters matches a
+// plain quote under Citation; the research profile's NFC does not, and the
+// same quote is held there (never a false OK on either profile).
+func TestCitationProfile_NFKCCompatibility(t *testing.T) {
+	const compatPage = "The ﬁnal ＡＢＣ verdict was delivered on time" // oracle: has_quote = True
+	const plainQuote = "The final ABC verdict was delivered on time"
+	cit := NewHaystack(compatPage, MatchOpts{Citation: true})
+	if found, reason := cit.Has(plainQuote); !found || reason != "" {
+		t.Errorf("Citation Has(ligature/full-width page) = (%t, %q), want (true, \"\") — NFKC must fold",
+			found, reason)
+	}
+	zero := NewHaystack(compatPage, MatchOpts{})
+	if found, reason := zero.Has(plainQuote); found || reason != HeldQuoteNotInSource {
+		t.Errorf("zero-opts Has(ligature/full-width page) = (%t, %q), want (false, %q) — NFC does not fold",
+			found, reason, HeldQuoteNotInSource)
+	}
+}
+
+// TestCitationProfile_GatePairs: the gate's pair map (curly quotes, en/em
+// dash, NBSP) folds to ASCII, so a typographic page matches an ASCII quote
+// under Citation. «» are NOT in the gate's map and stay distinct there,
+// while the research rune map folds them — the two profiles diverge on
+// exactly the pairs the gate does and does not carry.
+func TestCitationProfile_GatePairs(t *testing.T) {
+	const typographicPage = "Committee issued the \u201cfinal report\u201d \u2014 a \u2018quiet\u2019 verdict \u2013 at once"
+	const asciiQuote = "Committee issued the \"final report\" - a 'quiet' verdict - at once" // oracle: True
+	cit := NewHaystack(typographicPage, MatchOpts{Citation: true})
+	if found, reason := cit.Has(asciiQuote); !found || reason != "" {
+		t.Errorf("Citation Has(pair-map page) = (%t, %q), want (true, \"\")", found, reason)
+	}
+	const nbspPage = "Committee\u00a0issued\u00a0the final report at once" // oracle: True
+	nbspCit := NewHaystack(nbspPage, MatchOpts{Citation: true})
+	if found, reason := nbspCit.Has("Committee issued the final report at once"); !found || reason != "" {
+		t.Errorf("Citation Has(NBSP page) = (%t, %q), want (true, \"\")", found, reason)
+	}
+	const guillemetPage = "Committee issued the \u00abfinal report\u00bb at once today"
+	const guillemetQuote = "Committee issued the \"final report\" at once today" // oracle: False
+	if found, reason := cit.Has(guillemetQuote); found || reason != HeldQuoteNotInSource {
+		t.Errorf("Citation Has(«» page, ASCII quote) = (%t, %q), want (false, %q) — «» is not in the gate's pair map",
+			found, reason, HeldQuoteNotInSource)
+	}
+	zero := NewHaystack(guillemetPage, MatchOpts{})
+	if found, reason := zero.Has(guillemetQuote); !found || reason != "" {
+		t.Errorf("zero-opts Has(«» page) = (%t, %q), want (true, \"\") — research rune map folds «»",
+			found, reason)
+	}
+}

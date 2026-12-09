@@ -147,11 +147,19 @@ func normalizeFactText(s string) string {
 // normalizeFactTextOpts is the ONE normalizer of the package: every quote
 // and haystack string — the verify path and the exported matcher alike —
 // goes through here, so MatchOpts only ever widens or narrows the same
-// canonical form, never forks it.
+// canonical form, never forks it. MatchOpts.Citation selects the citation
+// gate's profile (NFKC + the gate's pair map, no ё or digit fold) inside
+// this same function; the research profile stays the zero value.
 func normalizeFactTextOpts(s string, o MatchOpts) string {
-	s = norm.NFC.String(s)
-	s = strings.ToLower(s)
-	s = strings.Map(factNormalizeRune, s)
+	if o.Citation {
+		s = norm.NFKC.String(s)
+		s = strings.ToLower(s)
+		s = strings.Map(citationGateRune, s)
+	} else {
+		s = norm.NFC.String(s)
+		s = strings.ToLower(s)
+		s = strings.Map(factNormalizeRune, s)
+	}
 	if o.StripMarkup {
 		// Before whitespace collapse: the bullet rule is line-anchored.
 		s = stripFactMarkup(s)
@@ -210,6 +218,27 @@ func stripPunctSpacing(s string) string {
 		i = j
 	}
 	return b.String()
+}
+
+// citationGateRune is the citation gate's PAIRS map (cite_gate.py): curly
+// single/double quotes to ASCII, en/em dash to hyphen, NBSP to space. It is
+// deliberately narrower than factNormalizeRune: no ё→е fold, no digit fold,
+// no «»/‚/„ or zero-width mappings — the gate keeps those distinct, and a
+// citation profile must match the gate it was ported from, nothing wider.
+// NFKC has already turned NBSP into a plain space, so the NBSP pair is belt
+// and braces. Only reachable via MatchOpts.Citation.
+func citationGateRune(r rune) rune {
+	switch r {
+	case '\u2018', '\u2019': // ‘ ’
+		return '\''
+	case '\u201c', '\u201d': // “ ”
+		return '"'
+	case '\u2013', '\u2014': // – —
+		return '-'
+	case '\u00a0': // NBSP
+		return ' '
+	}
+	return r
 }
 
 // factNormalizeRune maps one rune during normalization. Returning -1 deletes.
