@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.62.2](https://github.com/anatolykoptev/go-engine/compare/v1.62.1...v1.62.2) (2026-12-10)
+
+
+### Fixed
+
+* **llm:** number rule: no digit-concat across mixed separators, no sign after a letter ([#100](https://github.com/anatolykoptev/go-engine/issues/100)) ([#184](https://github.com/anatolykoptev/go-engine/issues/184)) ([19e2f11](https://github.com/anatolykoptev/go-engine/commit/19e2f115512bd1c51fe60a25c025c4d0a7baffe0))
+
 ## [1.62.1](https://github.com/anatolykoptev/go-engine/compare/v1.62.0...v1.62.1) (2026-12-09)
 
 
