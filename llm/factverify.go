@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/anatolykoptev/go-engine/sources"
 	kitmetrics "github.com/anatolykoptev/go-kit/metrics"
@@ -343,14 +344,17 @@ func factNumbersCovered(point, quote string) bool {
 }
 
 // factNumberTokens extracts number tokens from normalized text. A "-"
-// directly before a token is its sign unless another digit precedes it:
-// "15-20" is a range (15 and 20), "to -15" is negative fifteen.
+// directly before a token is its sign only when the character before the
+// hyphen is not a word character (letter or digit): "x-15" and "covid-19"
+// carry 15 and 19 unsigned, "to -15" is negative fifteen, and "15-20" is a
+// range (15 and 20). Start of string, whitespace and punctuation still
+// allow the sign.
 func factNumberTokens(s string) []string {
 	matches := factNumberRe.FindAllStringIndex(s, -1)
 	toks := make([]string, 0, len(matches))
 	for _, m := range matches {
 		tok := s[m[0]:m[1]]
-		if m[0] > 0 && s[m[0]-1] == '-' && (m[0] == 1 || !isDigitByte(s[m[0]-2])) {
+		if m[0] > 0 && s[m[0]-1] == '-' && !isWordByteBefore(s, m[0]-1) {
 			tok = "-" + tok
 		}
 		toks = append(toks, tok)
@@ -358,23 +362,36 @@ func factNumberTokens(s string) []string {
 	return toks
 }
 
-func isDigitByte(b byte) bool { return b >= '0' && b <= '9' }
+// isWordByteBefore reports whether the character immediately before index i
+// in s is a word character (letter or digit). The rune is decoded whole, so
+// a multi-byte letter before the hyphen counts as a word character even
+// though only its last byte sits there.
+func isWordByteBefore(s string, i int) bool {
+	if i == 0 {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:i])
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
 
 // numberForms returns the canonical VALUES a number token may represent —
 // never a bare digit-concatenation. A separator followed by exactly
 // thousandsGroupLen digits may be a thousands separator (dropped in that
-// reading); the last . or , may read as a decimal mark (kept as "." in
-// that reading) when every earlier group is a valid thousands group. A
-// token that fits neither reading ("1.2.3.4", "v1.55.0") is a
-// version/identifier and yields only its literal form, which never equals
-// a plain number. Examples: "1,234" → {"1234","1.234"}, "1.5" → {"1.5"},
-// "1.2.3.4" → {"1.2.3.4"}, "-15" → {"-15"}.
+// reading) when every separator is the same character — the all-thousands
+// reading requires uniform separators, so a mixed-separator token like
+// "12,345.678" keeps only its decimal readings, not "12345678". The last .
+// or , may read as a decimal mark (kept as "." in that reading) when every
+// earlier group is a valid thousands group. A token that fits neither
+// reading ("1.2.3.4", "v1.55.0") is a version/identifier and yields only
+// its literal form, which never equals a plain number. Examples: "1,234" →
+// {"1234","1.234"}, "1.5" → {"1.5"}, "1.2.3.4" → {"1.2.3.4"}, "-15" →
+// {"-15"}.
 func numberForms(token string) []string {
 	sign, body := splitNumberSign(token)
 	groups, seps := splitNumberToken(body)
 	n := len(groups)
 	var forms []string
-	if n > 1 && allThreeDigit(groups[1:]) {
+	if n > 1 && consistentSeps(seps) && allThreeDigit(groups[1:]) {
 		forms = append(forms, canonicalNumber(sign+strings.Join(groups, "")))
 	}
 	if n > 1 && seps[n-2] != ' ' && allThreeDigit(groups[1:n-1]) {
@@ -410,6 +427,19 @@ func splitNumberToken(body string) (groups []string, seps []byte) {
 		}
 	}
 	return append(groups, body[start:]), seps
+}
+
+// consistentSeps reports whether every separator in a token is the same
+// character (spaces included). The all-thousands reading of a token
+// requires uniform separators: "1,234,567" and "1 234 567" are thousands
+// groupings, "12,345.678" and "1.234,567" are not.
+func consistentSeps(seps []byte) bool {
+	for i := 1; i < len(seps); i++ {
+		if seps[i] != seps[0] {
+			return false
+		}
+	}
+	return true
 }
 
 // allThreeDigit reports whether every group has exactly thousandsGroupLen
