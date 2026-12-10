@@ -423,6 +423,73 @@ func TestFacts_NumberRuleValueEquivalence(t *testing.T) {
 	}
 }
 
+// TestFacts_NumberRuleMixedSeparators: the all-thousands reading (digit
+// concatenation of the groups after the first, all 3 digits) applies only
+// when every separator is the same character. A mixed-separator token keeps
+// its other readings — the decimal mark — but never the concatenated form:
+// "12,345.678" must not cover "12345678". Ambiguity resolves toward
+// matching only between equal values.
+// Mutation: drop the consistentSeps(seps) guard from the all-thousands
+// reading in numberForms (restore `n > 1 && allThreeDigit(groups[1:])`) and
+// the mixed-separator rows fail.
+func TestFacts_NumberRuleMixedSeparators(t *testing.T) {
+	cases := []struct {
+		name  string
+		point string
+		quote string
+		want  bool
+	}{
+		{"comma_dot_mixed", "12345678", "12,345.678", false},
+		{"comma_dot_decimal_reading", "12345.678", "12,345.678", true},
+		{"dot_comma_mixed", "1234567", "1.234,567", false},
+		{"space_comma_mixed", "1234567", "1 234,567", false},
+		{"uniform_comma", "1234567", "1,234,567", true},
+		{"uniform_space", "1234567", "1 234 567", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := factNumbersCovered(tc.point, tc.quote); got != tc.want {
+				t.Errorf("factNumbersCovered(%q, %q) = %v, want %v", tc.point, tc.quote, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestFacts_NumberRuleSignAfterLetter: a hyphen attaches as a minus sign
+// only when the character before it is not a word character (letter or
+// digit). "x-15" and "covid-19" carry unsigned 15 and 19; a leading minus
+// at the start of the string, after whitespace or after punctuation still
+// signs, and ranges ("15-20" → 15 and 20) are unchanged.
+// Mutation: restore the digit-only guard `(m[0] == 1 ||
+// !isDigitByte(s[m[0]-2]))` on the sign condition in factNumberTokens and
+// the letter-hyphen rows fail.
+func TestFacts_NumberRuleSignAfterLetter(t *testing.T) {
+	cases := []struct {
+		name  string
+		point string
+		quote string
+		want  bool
+	}{
+		{"sign_at_start", "-15", "-15", true},
+		{"sign_after_space", "-15", " -15", true},
+		{"sign_after_punct", "-15", "(-15)", true},
+		{"letter_hyphen_unsigned", "15", "x-15", true},
+		{"letter_hyphen_not_negative", "-15", "x-15", false},
+		{"letter_hyphen_unsigned_19", "19", "covid-19", true},
+		{"letter_hyphen_19_not_negative", "-19", "covid-19", false},
+		{"range_low", "15", "15-20", true},
+		{"range_high", "20", "15-20", true},
+		{"range_not_negative", "-15", "15-20", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := factNumbersCovered(tc.point, tc.quote); got != tc.want {
+				t.Errorf("factNumbersCovered(%q, %q) = %v, want %v", tc.point, tc.quote, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestFacts_PromptRequestsQuote is the F6 journey: every Summarize* method's
 // prompt must ask the model for a quote.
 func TestFacts_PromptRequestsQuote(t *testing.T) {
