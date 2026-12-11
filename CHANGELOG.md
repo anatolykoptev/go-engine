@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.62.3](https://github.com/anatolykoptev/go-engine/compare/v1.62.2...v1.62.3) (2026-12-11)
+
+
+### Fixed
+
+* **extract:** drop mw-editsection, Inline-Template and footnote-ref markers by DOM structure ([#187](https://github.com/anatolykoptev/go-engine/issues/187)) ([248c16d](https://github.com/anatolykoptev/go-engine/commit/248c16dea01b570bdbdce7bd5285c000c2b66ee7))
+
 ## [1.62.2](https://github.com/anatolykoptev/go-engine/compare/v1.62.1...v1.62.2) (2026-12-10)
 
 
