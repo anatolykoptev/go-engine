@@ -114,7 +114,9 @@ func TestExtract_MarkerLookalikesSurvive(t *testing.T) {
 	cases := []struct{ name, html, want string }{
 		{"literal [edit] text in prose", `<p>Some editors type [edit] into the text field.</p>`, "[edit]"},
 		{"unrelated editor-note span", `<p>See <span class="editor-note">[edit]</span> now.</p>`, "[edit]"},
-		{"content paragraph with a marker class", `<p class="Inline-Template">Upgrade instructions for Valkey 8.0 are below.</p><p class="footnote-ref">Keep this paragraph too.</p>`, "Upgrade instructions for Valkey 8.0 are below."},
+		{"content paragraph with Inline-Template class", `<p class="Inline-Template">Upgrade instructions for Valkey 8.0 are below.</p>`, "Upgrade instructions for Valkey 8.0 are below."},
+		{"content paragraph with footnote-ref class", `<p class="footnote-ref">Keep this paragraph too.</p>`, "Keep this paragraph too."},
+		{"content div with mw-editsection class", `<div class="mw-editsection">Section editing guide text.</div>`, "Section editing guide text."},
 		{"literal x[1]", `<p>Read arr and x[1] carefully.</p>`, "x[1]"},
 		{"literal [2019] UKSC 1", `<p>The case [2019] UKSC 1 is cited.</p>`, "[2019] UKSC 1"},
 	}
