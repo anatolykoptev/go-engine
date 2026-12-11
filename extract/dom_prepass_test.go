@@ -68,11 +68,11 @@ func TestExtract_CitationRefsByStructure(t *testing.T) {
 		{"cite_ref anchor", `<p>Valkey is fast.<a href="#cite_ref-3">[3]</a> It is free.</p>`, "Valkey is fast. It is free.", "[3]"},
 		{"cite_ref anchor in bare sup", `<p>Valkey is fast.<sup><a href="#cite_ref-4">[4]</a></sup> It is free.</p>`, "Valkey is fast. It is free.", "[4]"},
 		// Wiki marker shapes (go-search#473), matched by class only:
-		// Mutation: drop the mw-editsection case in citationRef -> the fixture test and its row go RED.
+		// Mutation: drop the mw-editsection case in citationRef -> the fixture test and this row go RED.
 		{"mw-editsection span", `<p>Valkey is fast.</p><div class="mw-heading mw-heading2"><h2 id="History">History</h2><span class="mw-editsection"><span class="mw-editsection-bracket">[</span><a href="/w/index.php?title=X&amp;action=edit&amp;section=1" title="Edit section: History"><span>edit</span></a><span class="mw-editsection-bracket">]</span></span></div>`, "History", "["},
-		// Mutation: drop the Inline-Template case in citationRef -> the fixture test and its row go RED.
+		// Mutation: drop the Inline-Template case in citationRef -> the fixture test and this row go RED.
 		{"Inline-Template sup", `<p>It is free.<sup class="noprint Inline-Template Template-Fact" style="white-space:nowrap;">[<i><a href="/wiki/Wikipedia:Citation_needed" title="Wikipedia:Citation needed"><span>citation needed</span></a></i>]</sup> It is fast.</p>`, "It is free. It is fast.", "citation needed"},
-		// Mutation: drop the footnote-ref case in citationRef -> the fixture test and its row go RED.
+		// Mutation: drop the footnote-ref case in citationRef -> the two footnote-ref rows go RED.
 		{"footnote-ref on sup", `<p>It is free.<sup class="footnote-ref"><a href="#fn1">1</a></sup> It is fast.</p>`, "It is free. It is fast.", "1"},
 		{"footnote-ref on anchor", `<p>It is free.<a class="footnote-ref" href="#fn1">1</a> It is fast.</p>`, "It is free. It is fast.", "1"},
 	}
@@ -114,6 +114,7 @@ func TestExtract_MarkerLookalikesSurvive(t *testing.T) {
 	cases := []struct{ name, html, want string }{
 		{"literal [edit] text in prose", `<p>Some editors type [edit] into the text field.</p>`, "[edit]"},
 		{"unrelated editor-note span", `<p>See <span class="editor-note">[edit]</span> now.</p>`, "[edit]"},
+		{"content paragraph with a marker class", `<p class="Inline-Template">Upgrade instructions for Valkey 8.0 are below.</p><p class="footnote-ref">Keep this paragraph too.</p>`, "Upgrade instructions for Valkey 8.0 are below."},
 		{"literal x[1]", `<p>Read arr and x[1] carefully.</p>`, "x[1]"},
 		{"literal [2019] UKSC 1", `<p>The case [2019] UKSC 1 is cited.</p>`, "[2019] UKSC 1"},
 	}
