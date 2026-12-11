@@ -16,7 +16,10 @@ import (
 //
 //   - Citation references (<sup class="reference">, role="doc-noteref",
 //     <a href="#cite_note-...">, <a href="#cite_ref-...">) are removed, so a
-//     sentence reads as on the rendered page.
+//     sentence reads as on the rendered page. So are wiki markup markers by
+//     element and class only: <span class="mw-editsection"> (MediaWiki "[edit]"),
+//     <sup class="Inline-Template"> ("[citation needed]"-style tags) and
+//     .footnote-ref elements (Pandoc/Hugo footnotes).
 //   - Key/value tables (an infobox, or a table whose every row is a
 //     th[scope=row] plus one td) become one <p>Key: Value</p> per row.
 //     Trafilatura otherwise flattens their cells into one separator-less run
@@ -84,13 +87,21 @@ func shellEmpty(n *html.Node) bool {
 	return true
 }
 
-// citationRef returns the node to remove when el is a citation reference,
-// else nil. A cite anchor takes its wrapping <sup> along when the anchor is
-// all the <sup> holds.
+// citationRef returns the node to remove when el is a citation reference or
+// a wiki markup marker, else nil. A cite anchor takes its wrapping <sup>
+// along when the anchor is all the <sup> holds. The marker shapes are matched
+// by element and class only, never by text, and only on the marker's own element
+// (a content container carrying the same class is kept): <span class="mw-editsection">
+// (MediaWiki "[edit]" next to a heading), <sup class="Inline-Template">
+// (maintenance tags such as "[citation needed]") and .footnote-ref elements
+// (Pandoc/Hugo footnotes).
 func citationRef(el *html.Node) *html.Node {
 	switch {
 	case el.DataAtom == atom.Sup && hasClass(el, "reference"),
-		attr(el, "role") == "doc-noteref":
+		attr(el, "role") == "doc-noteref",
+		el.DataAtom == atom.Span && hasClass(el, "mw-editsection"),
+		el.DataAtom == atom.Sup && hasClass(el, "Inline-Template"),
+		(el.DataAtom == atom.Sup || el.DataAtom == atom.A) && hasClass(el, "footnote-ref"):
 		return el
 	case el.DataAtom == atom.A:
 		h := attr(el, "href")
